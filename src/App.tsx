@@ -14,10 +14,13 @@ import { measurePins, pinSpans, placePins } from "./subtotalPin";
 import * as React from "react";
 import { HierarchyCell, LayoutPlan, LayoutHeader, planRows } from "./hierarchy";
 import { ValueParts } from "./valueParts";
+import { BAR_PLACES, DataBar } from "./dataBars";
+import { SENTIMENT_CONTRAST } from "./theme";
 import powerbi from "powerbi-visuals-api";
 
 import { CopyImageButton } from "./shared/CopyImageButton";
 import { controlColorsOf, controlVars } from "./shared/controls";
+import { blend, readableKeepingHue } from "./shared/color";
 import { ChartImage } from "./shared/copyImage";
 import { htmlImage } from "./shared/htmlImage";
 import { fitsWholeImage } from "./shared/wholeImage";
@@ -568,6 +571,7 @@ export function App({
     const [compareAt, setCompareAt] = React.useState<{ left: number; top: number } | null>(null);
     const compareButton = React.useRef<HTMLButtonElement>(null);
     const frameLines = React.useRef<HTMLDivElement>(null);
+    const edgeLines = React.useRef<HTMLDivElement>(null);
     const closeCompare = React.useCallback((returnFocus: boolean) => {
         setCompareAt(null);
         if (returnFocus) compareButton.current?.focus();
@@ -629,6 +633,11 @@ export function App({
     // 右の端に浮いた）。表の幅はレイアウトの px（offsetWidth）。狭すぎる表でも題名とメニューが入る幅は残す。
     // 単位を左上の角に置くときは、バーはビジュアルの幅いっぱいに使う（表の幅で折り返すと、狭い表でボタンが 1 つずつ行に残った）
     const [tableWidth, setTableWidth] = React.useState(0);
+    // 描いたあとの大きさの見張り（下の ResizeObserver）が、幅が大きく変わったときだけ描き直すように、今の幅を持っておく
+    const tableWidthRef = React.useRef(tableWidth);
+    tableWidthRef.current = tableWidth;
+    const viewportWidthRef = React.useRef(viewport.width);
+    viewportWidthRef.current = viewport.width;
     // スクロールすると、表の左と上の枠線は流れて消えるので、スクロールの箱の縁に線を引く（visual.less の .ft-scrolled-x・-y）
     const [scrolled, setScrolled] = React.useState({ x: false, y: false });
     // バーの「比較」のダイアログも、選ぶたびにボタンの名前が伸び縮みしてバーが折り返すと、ボタンの位置が変わる。表を組み直したら
@@ -777,46 +786,22 @@ export function App({
             table.style.width = `${width}px`;
             table.style.minWidth = `${width}px`;
         }
-        // 左のかたまりの表（組織の列と行の見出し）を表ごと左に残す。名前の列が広すぎる（ビジュアルの 65% 以上）なら残さない。
-        // 印は data 属性で付ける（class だと、React が class を書き直したときに消える）
         for (const table of tables) {
             for (const cell of Array.from(table.querySelectorAll<HTMLElement>("th[data-width-key]"))) {
                 if (cell.dataset.widthKey?.startsWith("v")) continue;
                 cell.style.left = "";
                 cell.style.position = "relative";
             }
-            if (!table.classList.contains("ft-freeze-left")) continue;
-            const namesWidth = Array.from(table.querySelectorAll<HTMLTableColElement>("col")).reduce((sum, col) => sum + col.getBoundingClientRect().width / scale, 0);
-            table.toggleAttribute("data-frozen", namesWidth < viewport.width * 0.65);
         }
+        // 数字の後ろに重ねる値のバー：基準と比較の列は幅が違うので、一番狭い列の内側の幅にそろえる（同じ値が同じ長さになる）
+        const spans = Array.from(rootRef.current?.querySelectorAll<HTMLElement>("td.ft-bar-behind:is(.ft-col-main, .ft-col-compare)") ?? []).map((cell) => {
+            const style = getComputedStyle(cell);
+            return cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        });
+        if (spans.length > 0) rootRef.current?.style.setProperty("--ft-bar-span", `${Math.floor(minOf(spans))}px`);
+        else rootRef.current?.style.removeProperty("--ft-bar-span");
+        markFrozen(rootRef.current, viewport.width);
     }, [viewModel, viewport.width, viewport.height]);
-    // 横積みの親の名前は上に寄せて縦にかけるので、数字の字が名前より大きいと、1 行目の行の名前より上に出る。1 行目の名前の字の高さに合わせて
-    // 上の余白を足す（2026-10-15、営業利益・限界利益が売上高より数 px 上に見えた）
-    React.useLayoutEffect(() => {
-        const root = rootRef.current;
-        if (!root) return;
-        const scale = layoutScale(root);
-        const textTop = (element: Element): number | null => {
-            const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-            while (walker.nextNode()) {
-                if (!walker.currentNode.textContent?.trim()) continue;
-                const range = document.createRange();
-                range.selectNodeContents(walker.currentNode);
-                return range.getBoundingClientRect().top;
-            }
-            return null;
-        };
-        const cells = Array.from(root.querySelectorAll<HTMLElement>("tbody th.ft-hierarchy-name"));
-        for (const cell of cells) cell.style.paddingTop = "";
-        for (const cell of cells) {
-            const name = cell.parentElement?.querySelector(".ft-name-text");
-            const own = textTop(cell);
-            const target = name ? textTop(name) : null;
-            if (own === null || target === null) continue;
-            const shift = (target - own) / scale;
-            if (shift > 0.5) cell.style.paddingTop = `${parseFloat(getComputedStyle(cell).paddingTop) + Math.round(shift)}px`;
-        }
-    });
     // 表の幅は、列の幅を決めたあと（上の useLayoutEffect）に測る（先に測ると、幅を決める前の表の幅で単位の位置が決まった）
     React.useLayoutEffect(() => {
         const content = scrollStart.ref.current?.firstElementChild as HTMLElement | null | undefined;
@@ -834,22 +819,29 @@ export function App({
         });
         for (const [a, b] of pairs) a.style.height = b.style.height = "";
         // 左の表の横線は、div でなく th の罫線で引く（frozenLines.ts、2026-10-24）。罫線で行の高さが変わるので、高さを測る前に置く
+        resetFirstNameAlign(root);
         applyFrozenLines(pairs);
         // 行の高さは CSS の整数 px（rowHeights.ts、2026-10-24）。--ft-px は 1 画素の線（見出しの下の線など）の太さに使う
         const pixel = 1 / ((window.devicePixelRatio || 1) * scale);
         const lu = (value: number) => Math.round(value * 64) / 64;
         root.style.setProperty("--ft-px", `${pixel}px`);
         // 行をまたぐセル（セグメントの名前・横積みの親）は、そろえたあとの高さで余りを配り直すので、そろうまで数回くり返す
-        for (let round = 0; round < 4; round++) {
-            const heights = rowHeightsOf(pairs.map(([a, b]) => Math.max(a.getBoundingClientRect().height, b.getBoundingClientRect().height) / scale));
-            let changed = false;
-            pairs.forEach(([a, b], i) => {
-                const next = `${heights[i]}px`;
-                if (a.style.height !== next || b.style.height !== next) changed = true;
-                a.style.height = b.style.height = next;
-            });
-            if (!changed) break;
-        }
+        const fitRows = () => {
+            for (let round = 0; round < 4; round++) {
+                const heights = rowHeightsOf(pairs.map(([a, b]) => Math.max(a.getBoundingClientRect().height, b.getBoundingClientRect().height) / scale));
+                let changed = false;
+                pairs.forEach(([a, b], i) => {
+                    const next = `${heights[i]}px`;
+                    if (a.style.height !== next || b.style.height !== next) changed = true;
+                    a.style.height = b.style.height = next;
+                });
+                if (!changed) break;
+            }
+        };
+        fitRows();
+        // 上に寄せる名前は、行の高さをそろえたあと（行の名前が縦の真ん中に下がったあと）に下げる。左の表は名前だけなので、そろえる前は行が低く、
+        // 行の名前も上にあって差が出ない。足した余白で行が高くなったら、もう一度そろえる
+        if (alignFirstNames(root, scale)) fitRows();
         // セグメントの名前は列の見出しのすぐ下に残す。見出しの高さは上でそろえたので、左右の表で同じ値になる。左右に分けた表では、行に渡す top が 0 のままで、名前が見出しの裏に
         // 止まって見えなかった（2026-10-24。左に残す列を別の表にした 2026-10-15 から）
         for (const table of Array.from(root.querySelectorAll<HTMLTableElement>(".ft-freeze > table"))) {
@@ -867,6 +859,8 @@ export function App({
         if (placeOrgLabels(root)) stickOrgLabels(root);
         placeHeadMasks(root);
         placeFrame(root, frameLines.current);
+        placeEdges(root, edgeLines.current);
+        roundScrollContent(root);
         // 外枠の線を置くと表が動くことがある（data-frame-top）ので、そのあとで測る
         if (root) measurePins(root.querySelector<HTMLElement>(":scope .ft-scroll"), layoutScale(root));
     });
@@ -889,6 +883,45 @@ export function App({
         // メニューが閉じた）
         shape: periodShape,
     });
+    // 描いたあとで表やスクロールの箱の大きさが変わったら、外枠の線（placeFrame）と単位を寄せる表の幅を測り直す。
+    // リモートデスクトップ越しの Desktop では、ページを移って戻った直後、表がまだ並ぶ前の仮の大きさ（幅 100 万 px 台）で一度描かれ、
+    // そのときに測った上の線と見出しの下の線の長さが、ビジュアルの右の端まで伸びたまま残った。表は 1 秒たたずに正しく並び直すが、
+    // update が来ないので測り直されなかった（2026-12-15、会社の報告「右上の線がはみ出す」）。
+    // 全部を描き直す形（行の高さもそろえ直す）にすると、ふだんの大きさの変更（update で描き直す）でも、もう一度描き直して行の高さを
+    // 測り直すことになり、拡大を変えた直後の 0.1〜1 秒、表が組み直しの途中の形になった（ハーネスの verifyTotalLine が赤）。線と幅だけにする
+    React.useEffect(() => {
+        const box = scrollStart.ref.current;
+        if (!box || typeof ResizeObserver === "undefined") return;
+        const sizeOf = () => {
+            const content = box.firstElementChild as HTMLElement | null;
+            return `${box.clientWidth}x${box.clientHeight}/${content?.offsetWidth ?? 0}x${content?.offsetHeight ?? 0}`;
+        };
+        let last = sizeOf();
+        let frame = 0;
+        const observer = new ResizeObserver(() => {
+            if (frame) return;
+            frame = window.requestAnimationFrame(() => {
+                frame = 0;
+                const now = sizeOf();
+                if (now === last) return;
+                last = now;
+                // 左に残すかも測り直す。仮の大きさのときに測ると名前の列がビジュアルの幅に比べて広すぎると出て、左に残さないまま残った
+                // （2026-12-18 会社の報告。行見出しがスクロールで流れ、▴RL5 の行だけ名前の列と数字の列のあいだの縦線が消えた）
+                markFrozen(rootRef.current, viewportWidthRef.current);
+                placeFrame(rootRef.current, frameLines.current);
+                placeEdges(rootRef.current, edgeLines.current);
+                const width = keyboard.table.current?.offsetWidth ?? (box.firstElementChild as HTMLElement | null)?.offsetWidth ?? 0;
+                // 拡大を変えると幅が 1px 前後ゆれる（丸め）。そのたびに描き直すと行の高さを組み直す途中の形が見えるので、大きく変わったときだけ
+                if (Math.abs(width - tableWidthRef.current) > 2) setTableWidth(width);
+            });
+        });
+        observer.observe(box);
+        if (box.firstElementChild) observer.observe(box.firstElementChild);
+        return () => {
+            observer.disconnect();
+            if (frame) window.cancelAnimationFrame(frame);
+        };
+    }, [viewModel, scrollStart.ref, keyboard.table]);
     const rootStyle = {
         width: viewport.width,
         height: viewport.height,
@@ -911,6 +944,8 @@ export function App({
         // 字・副文字は書式ペインの色かテーマの色、地はテーマの色
         "--ft-text": style.text,
         "--ft-muted": style.muted,
+        "--ft-bar-axis": blend(style.muted, style.background, 0.45),
+        "--ft-bar-axis-pale": blend(style.muted, style.background, 0.7),
         "--ft-bg": style.background,
         // ボタン・選択・ダイアログの色（--ctl-*）は、字と地の色から作る
         ...controlVars(controlColorsOf(style.text, style.background)),
@@ -942,7 +977,7 @@ export function App({
     return (
         <div
             ref={rootRef}
-            className={`ft-root${viewModel.style.periodLines ? " ft-period-lines" : ""}${viewModel.style.aggregateDouble ? " ft-aggregate-double" : ""}${viewModel.style.boldAggregates ? " ft-bold-aggregates" : ""}${viewModel.style.breakdown.muted ? " ft-breakdown-muted" : ""}${viewModel.style.headerBold.segment ? " ft-bold-segment-head" : ""}${viewModel.style.headerBold.row ? " ft-bold-row-head" : ""}${Object.entries(viewModel.style.bold).filter(([, m]) => m !== "auto").map(([k, m]) => ` ft-bold-${k}-${m}`).join("")}`}
+            className={`ft-root${viewModel.style.periodLines ? " ft-period-lines" : ""}${viewModel.style.aggregateDouble ? " ft-aggregate-double" : ""}${viewModel.style.totalDouble ? "" : " ft-total-single"}${viewModel.style.boldAggregates ? " ft-bold-aggregates" : ""}${viewModel.style.breakdown.muted ? " ft-breakdown-muted" : ""}${viewModel.style.headerBold.segment ? " ft-bold-segment-head" : ""}${viewModel.style.headerBold.row ? " ft-bold-row-head" : ""}${Object.entries(viewModel.style.bold).filter(([, m]) => m !== "auto").map(([k, m]) => ` ft-bold-${k}-${m}`).join("")}`}
             style={rootStyle}
             // フォーカスの枠はキーボードで動かしたときだけ出す（Desktop ではマウスで押しても :focus-visible が効き、押したセルに黒い枠が出た）
             onKeyDownCapture={() => rootRef.current?.classList.add("ft-keyboard")}
@@ -1059,6 +1094,7 @@ export function App({
                         if (placeOrgLabels(rootRef.current)) stickOrgLabels(rootRef.current);
                         placeHeadMasks(rootRef.current);
                         placeFrame(rootRef.current, frameLines.current);
+                        placeEdges(rootRef.current, edgeLines.current);
                         // 表を動かしたら、見出しから離れた ▾ のメニューを閉じる
                         if (columnMenu) closeColumnMenu(false);
                     }}
@@ -1168,6 +1204,7 @@ export function App({
                         <span className="ft-frame-split" />
                     </div>
                 )}
+                {viewModel.layout && <div className="ft-frame-lines ft-edge-lines" ref={edgeLines} />}
             </div>
             {pickAt !== null && viewModel.picks && onPick && (
                 <PickDialog
@@ -1567,6 +1604,74 @@ const NAME_LINE = <span className="ft-line-name" />;
 const EDGE_LINE = <span className="ft-edge-line" />;
 
 /**
+ * 表が並ぶとき（分割など）、スクロールで表の左（上）の枠線が箱の外へ流れた表にだけ、箱の左（上）の縁に、その表の高さ（幅）の分の線を重ねる
+ * （.ft-edge-lines）。箱の縁いっぱいに引くと、表と表のあいだのすき間や帯の名前の横、スクロールバーの行にも、スクロールしたときだけ線が出た
+ * （2026-12-15 ユーザー「そこってふつう線ないじゃん。スクロールしたときだけ出るのダメでしょ」）。左に残す表（data-frozen）は自分の左の線ごと
+ * 止まるので引かない。表が 1 つのときは placeFrame が引く
+ */
+function placeEdges(root: HTMLElement | null, lines: HTMLElement | null): void {
+    if (!root || !lines) return;
+    const box = root.querySelector<HTMLElement>(".ft-scroll.ft-layout-scroll:not([data-single])");
+    type Segment = { vertical: boolean; x: number; y: number; length: number };
+    const segments: Segment[] = [];
+    let scale = 1;
+    let pixel = 1;
+    if (box && (box.scrollLeft > 0 || box.scrollTop > 0)) {
+        scale = layoutScale(root);
+        const dpr = window.devicePixelRatio || 1;
+        pixel = 1 / (dpr * scale);
+        const rootRect = root.getBoundingClientRect();
+        const boxRect = box.getBoundingClientRect();
+        const snap = (v: number, up = false) => (up ? Math.ceil(v * dpr - 0.01) : Math.round(v * dpr)) / dpr;
+        const cssX = (v: number, up = false) => (snap(v, up) - rootRect.left) / scale - root.clientLeft;
+        const cssY = (v: number, up = false) => (snap(v, up) - rootRect.top) / scale - root.clientTop;
+        // 箱の中身の見える所（縁の内側、スクロールバーの手前）
+        const innerLeft = boxRect.left + box.clientLeft * scale;
+        const innerTop = boxRect.top + box.clientTop * scale;
+        const innerRight = innerLeft + box.clientWidth * scale;
+        const innerBottom = innerTop + box.clientHeight * scale;
+        for (const freeze of Array.from(box.querySelectorAll<HTMLElement>(".ft-freeze"))) {
+            const tables = Array.from(freeze.querySelectorAll<HTMLTableElement>(":scope > table"));
+            if (!tables.length) continue;
+            const rects = tables.map((t) => t.getBoundingClientRect());
+            const left = minOf(rects.map((r) => r.left));
+            const top = minOf(rects.map((r) => r.top));
+            const right = maxOf(rects.map((r) => r.right));
+            const bottom = maxOf(rects.map((r) => r.bottom));
+            const frozen = tables.some((t) => t.classList.contains("ft-freeze-left") && t.hasAttribute("data-frozen"));
+            // 左：表の左の端が見える所より左へ流れていて、表の上下が見える所にかかる
+            if (!frozen && left < innerLeft - 0.5 && right > innerLeft) {
+                const y0 = Math.max(top, innerTop);
+                const y1 = Math.min(bottom, innerBottom);
+                if (y1 > y0) segments.push({ vertical: true, x: cssX(boxRect.left, true), y: cssY(y0, true), length: cssY(y1) - cssY(y0, true) });
+            }
+            // 上：表の上の端が見える所より上へ流れていて、表の左右が見える所にかかる
+            if (top < innerTop - 0.5 && bottom > innerTop) {
+                const x0 = Math.max(left, innerLeft);
+                const x1 = Math.min(right, innerRight);
+                if (x1 > x0) segments.push({ vertical: false, x: cssX(x0, true), y: cssY(boxRect.top, true), length: cssX(x1) - cssX(x0, true) });
+            }
+        }
+    }
+    // 線の部品は要る数だけ足し、余りは隠す（スクロールのたびに呼ぶので、同じ値は書かない）
+    const spans = Array.from(lines.children) as HTMLElement[];
+    while (spans.length < segments.length) {
+        const span = document.createElement("span");
+        lines.appendChild(span);
+        spans.push(span);
+    }
+    spans.forEach((span, i) => {
+        const segment = segments[i];
+        if (span.hidden !== !segment) span.hidden = !segment;
+        if (!segment) return;
+        const next = segment.vertical
+            ? { left: `${segment.x}px`, top: `${segment.y}px`, width: `${pixel}px`, height: `${Math.max(0, segment.length)}px` }
+            : { left: `${segment.x}px`, top: `${segment.y}px`, width: `${Math.max(0, segment.length)}px`, height: `${pixel}px` };
+        for (const [k, v] of Object.entries(next) as Array<["left" | "top" | "width" | "height", string]>) if (span.style[k] !== v) span.style[k] = v;
+    });
+}
+
+/**
  * 表が 1 つのときの外枠の上と左の線、見出しの下の線を、スクロールの箱の外に重ねた部品（.ft-frame-lines）に置く。上に残す見出しと左に残す表は、
  * スクロールの位置が画面の画素の途中に来ると、スクロールした中身と違って画素にそろわずに止まり、そこに引いた線がスクロールのたびに
  * 1 画素上下・左右し、にじみ方も変わった（Desktop の 125%）。箱の外の部品はスクロールで動かない。位置は画面の画素に丸め、太さは 1 画素。
@@ -1656,6 +1761,61 @@ function placeFrame(root: HTMLElement | null, lines: HTMLElement | null): void {
         place(split, false, 0, 0, 0, 0);
     }
     for (const write of writes) write();
+}
+
+/**
+ * 行をまたいで上に寄せる名前（横積みの親 th.ft-hierarchy-name・セグメントの名前 th.ft-org）の字を、1 行目の行の名前の字と同じ高さに下げる（上の余白を足す）。
+ * 数字の字が名前より大きい行（締めの行など）は高く、行の名前は縦の真ん中なので、上に寄せた名前だけ見出しの線に付いて見えた
+ * （2026-10-15 横積みの親で営業利益・限界利益が売上高より数 px 上に見えた。2026-11-25 セグメントの名前でユーザー「ここの隙間って項目ラベルのほうと
+ * 高さ合わせるって昔やったと思うんだけどこれ崩れてるな」）。
+ * 左の表の線を th の罫線にする処理（applyFrozenLines）が上の余白を置き直し、行の名前は左右の表の行の高さをそろえてから縦の真ん中に下がるので、
+ * どちらのあとにも呼ぶ。前は別の useLayoutEffect で先に足していて、左に残す表（左の列を別の表にした 2026-10-15・線を th の罫線にした 2026-10-24 から）
+ * では差が測れないか、足した余白が消えていた。足した余白は、線を置き直す前に resetFirstNameAlign で外す。足したら true
+ */
+function alignFirstNames(root: HTMLElement, scale: number): boolean {
+    const textTop = (element: Element, skipToggle = false): number | null => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            if (!walker.currentNode.textContent?.trim()) continue;
+            if (skipToggle && walker.currentNode.parentElement?.closest(".ft-toggle-slot")) continue;
+            const range = document.createRange();
+            range.selectNodeContents(walker.currentNode);
+            return range.getBoundingClientRect().top;
+        }
+        return null;
+    };
+    // セグメントの名前（th.ft-org）も同じ。上に寄せて縦にかけるので、1 行目の数字の字が大きい（締めの行など）と名前が見出しの線に付いて、
+    // 項目の名前より上に見えた（2026-11-25 ユーザー「ここの隙間って項目ラベルのほうと高さ合わせるって昔やったと思うんだけどこれ崩れてるな」）
+    const cells = Array.from(root.querySelectorAll<HTMLElement>("tbody :is(th.ft-hierarchy-name, th.ft-org)"));
+    let moved = false;
+    // セグメントの名前の字の上の端は、1 つ目の名前の行（.ft-org-line）の字で測る（開き閉じのしるしは除く）。囲む親の名前（.ft-org-parents）は
+    // スクロールで出し入れするので、隠して測る（出ているときに測ると、隠したあと名前が上がったままになる）。stickOrgLabels が下げた分も除く
+    const shown = Array.from(root.querySelectorAll<HTMLElement>("tbody th.ft-org .ft-org-parents[data-shown]"));
+    for (const line of shown) line.removeAttribute("data-shown");
+    const orgTops = new Map<Element, number | null>(cells.filter((cell) => cell.classList.contains("ft-org")).map((cell) => {
+        const label = cell.querySelector<HTMLElement>(":scope > .ft-org-label");
+        const line = label?.querySelector(":scope > .ft-org-line");
+        const top = line ? textTop(line, true) : null;
+        return [cell, top === null ? null : top - (parseFloat(label!.style.top) || 0) * scale];
+    }));
+    for (const line of shown) line.setAttribute("data-shown", "");
+    for (const cell of cells) {
+        const name = cell.parentElement?.querySelector(".ft-name-text");
+        const own = orgTops.has(cell) ? orgTops.get(cell)! : textTop(cell);
+        const target = name ? textTop(name) : null;
+        if (own === null || target === null) continue;
+        const shift = (target - own) / scale;
+        if (shift > 0.5) {
+            cell.style.paddingTop = `${parseFloat(getComputedStyle(cell).paddingTop) + Math.round(shift)}px`;
+            moved = true;
+        }
+    }
+    return moved;
+}
+
+/** alignFirstNames で足した上の余白を外す */
+function resetFirstNameAlign(root: HTMLElement): void {
+    for (const cell of Array.from(root.querySelectorAll<HTMLElement>("tbody :is(th.ft-hierarchy-name, th.ft-org)"))) cell.style.paddingTop = "";
 }
 
 /**
@@ -1764,6 +1924,20 @@ function placeHeadMasks(root: HTMLElement | null): void {
 }
 
 /**
+ * スクロールの箱の中身の高さを整数の px に切り上げる。中身の高さに端数があると（分割の帯の名前は字の高さと em の余白で 31.66px など）、
+ * Edge では箱の clientHeight を切り捨て・scrollHeight を切り上げで出し、表が収まっているのに縦のスクロールバーが出て、送ると左上の線が
+ * 崩れた（2026-11-25 ユーザー、比較なしの分割。Linux の Chromium では出ない）
+ */
+function roundScrollContent(root: HTMLElement | null): void {
+    const content = root?.querySelector<HTMLElement>(":scope .ft-scroll")?.firstElementChild as HTMLElement | null | undefined;
+    if (!root || !content) return;
+    content.style.minHeight = "";
+    const height = content.getBoundingClientRect().height / layoutScale(root);
+    const up = Math.ceil(height - 1 / 64);
+    if (up > height) content.style.minHeight = `${up}px`;
+}
+
+/**
  * Power BI がビジュアルを拡大して描く倍率（getBoundingClientRect の幅 ÷ レイアウトの幅）。レイアウトの幅は端数のまま計算スタイルから取る。
  * offsetWidth は整数に丸めるので、表やビジュアルの幅に端数があると倍率がずれ、行の境を画素にそろえる計算と見出しの下の線の長さが
  * 表の下・右ほどずれた（線が外枠の右へはみ出し、行の線が画素の途中に来てにじんだ。通し確認 2026-10-17）
@@ -1776,6 +1950,22 @@ function layoutScale(element: HTMLElement): number {
         width += parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
     }
     return width > 0 && box > 0 ? box / width : 1;
+}
+
+/**
+ * 左のかたまりの表（組織の列と行の見出し）を表ごと左に残す。名前の列が広すぎる（ビジュアルの 65% 以上）なら残さない。
+ * 印は data 属性で付ける（class だと、React が class を書き直したときに消える）。列の幅を決めたあとと、箱の大きさが変わったときに呼ぶ。
+ * 比べる幅は今のスクロールの箱の幅（無ければビジュアルの幅）。update の来ないまま大きさが変わったときは、最後の update の幅が古い
+ */
+function markFrozen(root: HTMLElement | null, viewportWidth: number): void {
+    if (!root) return;
+    const scale = layoutScale(root);
+    const box = root.querySelector<HTMLElement>(".ft-scroll.ft-layout-scroll");
+    const width = box && box.clientWidth > 0 ? box.clientWidth : viewportWidth;
+    for (const table of Array.from(root.querySelectorAll<HTMLTableElement>(".ft-layout-table.ft-freeze-left"))) {
+        const namesWidth = Array.from(table.querySelectorAll<HTMLTableColElement>("col")).reduce((sum, col) => sum + col.getBoundingClientRect().width / scale, 0);
+        table.toggleAttribute("data-frozen", namesWidth < width * 0.65);
+    }
 }
 
 /** 重ねて引く線の位置（見出しの一番左のセルからの距離）を表の変数に書く。拡大縮小の倍率は外して、表の中の座標で測る */
@@ -2334,22 +2524,44 @@ function ValueCell({
     // 内訳（うち）の値は角括弧で囲み、合計に足さない行だと分かるようにする（「行」カードの「うちの行」で切れる）
     const bracket = breakdown && kind === "main" && viewModel.style.breakdown.brackets;
     const wrap = (text: string) => (bracket && text ? `[${text}]` : text);
+    const place = cell.bar ? viewModel.style.bars.place : null;
+    // バーのみは、バーのあるセルの数字を消す（ツールヒントと読み上げには残す）
+    const only = place === BAR_PLACES.only;
+    // 数字の後ろのバーは薄くし、上に重なる良い差・悪い差の字は、そのバーの上でも読める濃さにする
+    const barColor = color ?? viewModel.style.bars.color;
+    const fill = place === BAR_PLACES.behind ? blend(barColor, viewModel.style.background, BAR_PALE) : barColor;
+    const textColor = color && place === BAR_PLACES.behind ? readableKeepingHue(color, fill, SENTIMENT_CONTRAST, viewModel.style.text) : color;
     return (
         <td
             role="gridcell"
             data-value-column={columnIndex}
             data-width-key={`v${columnIndex}`}
-            className={`ft-value ft-col-${kind ?? "main"}${periodStart ? " ft-period-start" : ""}${periodStart && kindChangeAt(viewModel, columnIndex) ? " ft-period-agg" : ""}${dim ? " ft-dim" : ""}`}
-            style={color ? { color } : undefined}
+            className={`ft-value ft-col-${kind ?? "main"}${cell.sub !== undefined ? " ft-value-two" : ""}${place ? ` ft-bar-${place}` : ""}${periodStart ? " ft-period-start" : ""}${periodStart && kindChangeAt(viewModel, columnIndex) ? " ft-period-agg" : ""}${dim ? " ft-dim" : ""}`}
+            style={textColor ? { color: textColor } : undefined}
+            aria-label={only ? [cell.text, cell.sub].filter(Boolean).join(" ") : undefined}
             {...tooltipProps(cell.tooltip, tooltip)}
             {...(pick as React.HTMLAttributes<HTMLTableCellElement>)}
         >
-            <div>{cell.parts ? <NumberParts parts={cell.parts} bracket={bracket && cell.text !== ""} /> : withSuffix(wrap(cell.text))}</div>
+            {cell.bar && <Bar bar={cell.bar} color={fill} />}
+            {!only && <div>{cell.parts ? <NumberParts parts={cell.parts} bracket={bracket && cell.text !== ""} /> : withSuffix(wrap(cell.text))}</div>}
             {periodStart && <span className="ft-period-line" />}
             {/* 締めの行の二重線（visual.less の .ft-total-line） */}
             {total && <span className="ft-total-line" />}
-            {cell.sub !== undefined && <div className="ft-sub">{cell.subParts ? <NumberParts parts={cell.subParts} bracket={false} /> : withSuffix(cell.sub)}</div>}
+            {!only && cell.sub !== undefined && <div className="ft-sub">{cell.subParts ? <NumberParts parts={cell.subParts} bracket={false} /> : withSuffix(cell.sub)}</div>}
         </td>
+    );
+}
+
+/** 数字の後ろに重ねるバーの、地へ寄せる量（数字を読めるように薄くする） */
+const BAR_PALE = 0.72;
+
+/** データ バー。画像としてコピーは疑似要素を描かないので、0 の線も要素で引く */
+function Bar({ bar, color }: { bar: DataBar; color: string }): React.JSX.Element {
+    return (
+        <span className="ft-bar" aria-hidden="true">
+            {bar.width > 0 && <span className="ft-bar-fill" style={{ left: `${bar.left}%`, width: `${bar.width}%`, background: color }} />}
+            {bar.axis && <span className="ft-bar-axis" style={{ left: `${bar.zero}%` }} />}
+        </span>
     );
 }
 

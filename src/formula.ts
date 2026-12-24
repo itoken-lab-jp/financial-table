@@ -134,22 +134,32 @@ export function formulaRefs(expr: Expr): string[] {
     return out;
 }
 
-/** 空欄は null。resolve は参照の値（空欄なら null） */
-export function evaluateFormula(expr: Expr, resolve: (name: string) => number | null): number | null {
+/** 式の評価の決まり。positiveDivisor は割り算の分母が 0 以下なら空（利益率の分母の売上がマイナスの期間など） */
+export interface FormulaOptions {
+    positiveDivisor?: boolean;
+    /** 割り算の分子が 0 以下でも空 */
+    positiveDividend?: boolean;
+    /** 分子があって分母が 0 か空の割り算を NaN にする（空を「出せない」と「データが無い」に分ける印。値としては使わない） */
+    markNoDivisor?: boolean;
+}
+
+/** 空欄は null。resolve は参照の値（空欄なら null）。分母が 0 なら空 */
+export function evaluateFormula(expr: Expr, resolve: (name: string) => number | null, options: FormulaOptions = {}): number | null {
     switch (expr.kind) {
         case "num":
             return expr.value;
         case "ref":
             return resolve(expr.name);
         case "neg": {
-            const v = evaluateFormula(expr.operand, resolve);
+            const v = evaluateFormula(expr.operand, resolve, options);
             return v === null ? null : -v;
         }
         case "bin": {
-            const a = evaluateFormula(expr.left, resolve);
-            const b = evaluateFormula(expr.right, resolve);
+            const a = evaluateFormula(expr.left, resolve, options);
+            const b = evaluateFormula(expr.right, resolve, options);
             if (expr.op === "/") {
-                if (a === null || b === null || b === 0) return null;
+                if (options.markNoDivisor && a !== null && (b === null || b === 0)) return NaN;
+                if (a === null || b === null || b === 0 || (options.positiveDivisor && b < 0) || (options.positiveDividend && a <= 0)) return null;
                 return a / b;
             }
             if (expr.op === "*") return a === null || b === null ? null : a * b;

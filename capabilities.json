@@ -261,6 +261,34 @@
                         }
                     }
                 },
+                "barColumns": {
+                    "displayName": "表示する列",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "barPlace": {
+                    "displayName": "数字との配置",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "barScale": {
+                    "displayName": "長さの基準",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "barColor": {
+                    "displayName": "値のバーの色",
+                    "type": {
+                        "fill": {
+                            "solid": {
+                                "color": true
+                            }
+                        }
+                    }
+                },
                 "columnSize": {
                     "displayName": "基準列の見出しの文字サイズ",
                     "type": {
@@ -298,7 +326,15 @@
                     }
                 },
                 "compareSize": {
-                    "displayName": "比較列の数字の文字サイズ",
+                    "displayName": "比較列の数字の文字サイズ（1 段）",
+                    "type": {
+                        "formatting": {
+                            "fontSize": true
+                        }
+                    }
+                },
+                "twoTopSize": {
+                    "displayName": "2 段の上の段の数字の文字サイズ",
                     "type": {
                         "formatting": {
                             "fontSize": true
@@ -306,7 +342,7 @@
                     }
                 },
                 "subSize": {
-                    "displayName": "2 段目の数字の文字サイズ",
+                    "displayName": "2 段の下の段の数字の文字サイズ",
                     "type": {
                         "formatting": {
                             "fontSize": true
@@ -634,6 +670,12 @@
                                 "color": true
                             }
                         }
+                    }
+                },
+                "totalDouble": {
+                    "displayName": "計算行の二重線",
+                    "type": {
+                        "bool": true
                     }
                 },
                 "totalLine": {
@@ -971,6 +1013,12 @@
                         "enumeration": []
                     }
                 },
+                "bar1": {
+                    "displayName": "データ バー 1",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "target2": {
                     "displayName": "対象 2",
                     "type": {
@@ -1051,6 +1099,12 @@
                 },
                 "bold2": {
                     "displayName": "太字 2",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "bar2": {
+                    "displayName": "データ バー 2",
                     "type": {
                         "enumeration": []
                     }
@@ -1139,6 +1193,12 @@
                         "enumeration": []
                     }
                 },
+                "bar3": {
+                    "displayName": "データ バー 3",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "target4": {
                     "displayName": "対象 4",
                     "type": {
@@ -1219,6 +1279,12 @@
                 },
                 "bold4": {
                     "displayName": "太字 4",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "bar4": {
+                    "displayName": "データ バー 4",
                     "type": {
                         "enumeration": []
                     }
@@ -1307,6 +1373,12 @@
                         "enumeration": []
                     }
                 },
+                "bar5": {
+                    "displayName": "データ バー 5",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "target6": {
                     "displayName": "対象 6",
                     "type": {
@@ -1387,6 +1459,12 @@
                 },
                 "bold6": {
                     "displayName": "太字 6",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "bar6": {
+                    "displayName": "データ バー 6",
                     "type": {
                         "enumeration": []
                     }
@@ -1475,6 +1553,12 @@
                         "enumeration": []
                     }
                 },
+                "bar7": {
+                    "displayName": "データ バー 7",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "target8": {
                     "displayName": "対象 8",
                     "type": {
@@ -1558,6 +1642,12 @@
                     "type": {
                         "enumeration": []
                     }
+                },
+                "bar8": {
+                    "displayName": "データ バー 8",
+                    "type": {
+                        "enumeration": []
+                    }
                 }
             }
         },
@@ -1608,6 +1698,12 @@
                 },
                 "denominator1": {
                     "displayName": "分母",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "nonPositive1": {
+                    "displayName": "分母が 0 以下",
                     "type": {
                         "enumeration": []
                     }
@@ -1666,6 +1762,12 @@
                         "enumeration": []
                     }
                 },
+                "nonPositive2": {
+                    "displayName": "分母が 0 以下",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "format2": {
                     "displayName": "書式",
                     "type": {
@@ -1716,6 +1818,12 @@
                 },
                 "denominator3": {
                     "displayName": "分母",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "nonPositive3": {
+                    "displayName": "分母が 0 以下",
                     "type": {
                         "enumeration": []
                     }
@@ -1774,6 +1882,12 @@
                         "enumeration": []
                     }
                 },
+                "nonPositive4": {
+                    "displayName": "分母が 0 以下",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "format4": {
                     "displayName": "書式",
                     "type": {
@@ -1824,6 +1938,12 @@
                 },
                 "denominator5": {
                     "displayName": "分母",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "nonPositive5": {
+                    "displayName": "分母が 0 以下",
                     "type": {
                         "enumeration": []
                     }
@@ -1882,6 +2002,12 @@
                         "enumeration": []
                     }
                 },
+                "nonPositive6": {
+                    "displayName": "分母が 0 以下",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "format6": {
                     "displayName": "書式",
                     "type": {
@@ -1932,6 +2058,12 @@
                 },
                 "denominator7": {
                     "displayName": "分母",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "nonPositive7": {
+                    "displayName": "分母が 0 以下",
                     "type": {
                         "enumeration": []
                     }
@@ -1990,6 +2122,12 @@
                         "enumeration": []
                     }
                 },
+                "nonPositive8": {
+                    "displayName": "分母が 0 以下",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "format8": {
                     "displayName": "書式",
                     "type": {
@@ -2040,6 +2178,12 @@
                 },
                 "denominator9": {
                     "displayName": "分母",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "nonPositive9": {
+                    "displayName": "分母が 0 以下",
                     "type": {
                         "enumeration": []
                     }
@@ -2098,6 +2242,12 @@
                         "enumeration": []
                     }
                 },
+                "nonPositive10": {
+                    "displayName": "分母が 0 以下",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "format10": {
                     "displayName": "書式",
                     "type": {
@@ -2148,6 +2298,12 @@
                 },
                 "denominator11": {
                     "displayName": "分母",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "nonPositive11": {
+                    "displayName": "分母が 0 以下",
                     "type": {
                         "enumeration": []
                     }
@@ -2206,6 +2362,12 @@
                         "enumeration": []
                     }
                 },
+                "nonPositive12": {
+                    "displayName": "分母が 0 以下",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "format12": {
                     "displayName": "書式",
                     "type": {
@@ -2256,6 +2418,12 @@
                 },
                 "denominator13": {
                     "displayName": "分母",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "nonPositive13": {
+                    "displayName": "分母が 0 以下",
                     "type": {
                         "enumeration": []
                     }
@@ -2314,6 +2482,12 @@
                         "enumeration": []
                     }
                 },
+                "nonPositive14": {
+                    "displayName": "分母が 0 以下",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "format14": {
                     "displayName": "書式",
                     "type": {
@@ -2364,6 +2538,12 @@
                 },
                 "denominator15": {
                     "displayName": "分母",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "nonPositive15": {
+                    "displayName": "分母が 0 以下",
                     "type": {
                         "enumeration": []
                     }
@@ -2422,6 +2602,12 @@
                         "enumeration": []
                     }
                 },
+                "nonPositive16": {
+                    "displayName": "分母が 0 以下",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "format16": {
                     "displayName": "書式",
                     "type": {
@@ -2472,6 +2658,12 @@
                 },
                 "denominator17": {
                     "displayName": "分母",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "nonPositive17": {
+                    "displayName": "分母が 0 以下",
                     "type": {
                         "enumeration": []
                     }
@@ -2530,6 +2722,12 @@
                         "enumeration": []
                     }
                 },
+                "nonPositive18": {
+                    "displayName": "分母が 0 以下",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "format18": {
                     "displayName": "書式",
                     "type": {
@@ -2584,6 +2782,12 @@
                         "enumeration": []
                     }
                 },
+                "nonPositive19": {
+                    "displayName": "分母が 0 以下",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
                 "format19": {
                     "displayName": "書式",
                     "type": {
@@ -2634,6 +2838,12 @@
                 },
                 "denominator20": {
                     "displayName": "分母",
+                    "type": {
+                        "enumeration": []
+                    }
+                },
+                "nonPositive20": {
+                    "displayName": "分母が 0 以下",
                     "type": {
                         "enumeration": []
                     }
@@ -2796,6 +3006,18 @@
                     "displayName": "単位の字の幅をそろえる",
                     "type": {
                         "bool": true
+                    }
+                },
+                "ratioPositive": {
+                    "displayName": "0 以下の比を出さない",
+                    "type": {
+                        "bool": true
+                    }
+                },
+                "nonPositiveText": {
+                    "displayName": "0 以下で空にした率の字",
+                    "type": {
+                        "text": true
                     }
                 },
                 "ratioCap": {

@@ -219,8 +219,14 @@ function tableBottom(table: HTMLTableElement): void {
     table.style.removeProperty("--ft-fl-bottom");
     table.style.removeProperty("--ft-fl-bottom-w");
     const cs = getComputedStyle(table);
-    const width = parseFloat(cs.borderBottomWidth) || 0;
-    if (width <= 0 || cs.borderBottomStyle === "none") return;
+    // 並べた表（.ft-layout-table）の外枠は CSS で 1px の実線と決まっているので、計算スタイルの太さを読まずにその値を使う。リモートデスクトップ越しの
+    // Desktop（2.160.1233）とサービスでは、横にスクロールしたかどうかで表の下の枠線の計算スタイルが 0px と 3px に変わり、最後の行の高さが 25px と 28px を
+    // 行き来した（2026-12-15、会社の中継の 22。ハーネスの Chromium とコンソールの Desktop では出ない）
+    const fixed = table.classList.contains("ft-layout-table");
+    const width = fixed ? 1 : parseFloat(cs.borderBottomWidth) || 0;
+    const lineStyle = fixed ? "solid" : cs.borderBottomStyle;
+    const color = (fixed && cs.getPropertyValue("--ft-line-outer").trim()) || cs.borderBottomColor;
+    if (width <= 0 || lineStyle === "none") return;
     const rows = Array.from(table.tBodies).flatMap((b) => Array.from(b.rows));
     const last = rows.length;
     const bottom: HTMLElement[] = [];
@@ -228,7 +234,7 @@ function tableBottom(table: HTMLTableElement): void {
         for (const cell of Array.from(tr.cells)) if (i + (cell.rowSpan || 1) >= last) bottom.push(cell);
     });
     if (!bottom.length) return;
-    table.style.setProperty("--ft-fl-bottom", `${width}px ${cs.borderBottomStyle} ${cs.borderBottomColor}`);
+    table.style.setProperty("--ft-fl-bottom", `${width}px ${lineStyle} ${color}`);
     table.style.setProperty("--ft-fl-bottom-w", `${width}px`);
     table.setAttribute("data-fl-bottom", "");
     for (const cell of bottom) {
@@ -237,9 +243,8 @@ function tableBottom(table: HTMLTableElement): void {
         // 端数の倍率で画素にそろえた帯の地が、2 画素にまたがった枠線の上の画素を塗り、セグメントの列だけ線が薄く見えた（2026-11-12 ユーザー）
         if (cell.classList.contains("ft-org")) {
             underLine(cell, ":scope > .ft-seg-box");
-            // セグメントの列のセル（行をまたぐ）の下の枠線は、Desktop で 3 画素ににじんで薄かった（2026-11-12）。上の線と同じく背景の絵で引く
-            cell.style.borderBottom = `${width}px ${cs.borderBottomStyle} transparent`;
-            paintLine(cell, "bottom", 0, width, cs.borderBottomColor);
+            // 下の線はほかの列と同じ枠線で引く。背景の絵で引くと、端数の倍率で枠線と丸め方が違い、セグメントの列と科目の列のあいだで
+            // 線が 1〜2 画素ずれて段になった（2026-12-15 ユーザー）
         }
     }
 }

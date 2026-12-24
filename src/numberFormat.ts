@@ -153,9 +153,10 @@ export function formatRowValue(value: number | null, format: RowFormat, unit: Am
 /** 差の文字。正に + を付ける。比率の行の差はポイント。cap を渡すと、比率の行の差をその上限（ポイント）で止める */
 export function formatDiff(diff: number | null, format: RowFormat, unit: AmountUnit, sign: SignOptions = PLAIN_SIGN, cap?: number): string {
     if (diff === null) return "";
-    // 丸めて 0 になるプラスは「+0」と書かない（0 の書き方にそろえる）
-    if (diff > 0 && shownValue(diff, format, unit) === 0) diff = 0;
-    return capped(diff, format, unit, { negative: sign.negative, zero: sign.diffZero, negativeZero: sign.negativeZero, plus: true }, "pt", cap);
+    // 丸めて 0 になるプラスは、「丸めた 0 の符号」なら「+0」（▲0 と同じく、本当に差が無いときだけ ±0。2026-12-15 ユーザー）。切れば 0 の書き方
+    const plusZero = diff > 0 && shownValue(diff, format, unit) === 0;
+    if (plusZero && !sign.negativeZero) diff = 0;
+    return capped(diff, format, unit, { negative: sign.negative, zero: plusZero && sign.negativeZero ? ZERO_STYLES.zero : sign.diffZero, negativeZero: sign.negativeZero, plus: true }, "pt", cap);
 }
 
 /**
@@ -164,6 +165,8 @@ export function formatDiff(diff: number | null, format: RowFormat, unit: AmountU
  */
 export function diffSign(diff: number | null, format: RowFormat, unit: AmountUnit, sign: SignOptions = PLAIN_SIGN): -1 | 0 | 1 {
     if (diff === null) return 0;
+    // 丸めて 0 のプラスも、「丸めた 0 の符号」なら +0 と書くので 1
+    if (diff > 0 && sign.negativeZero) return 1;
     const style = { negativeZero: sign.negativeZero };
     switch (format.kind) {
         case "amount":
@@ -186,11 +189,11 @@ export const NOT_AVAILABLE = "―";
 
 /**
  * 比（101.2%）。実績 ÷ 比較。符号がまたがるときと比較が 0 のときは「―」、大きすぎれば「≧999%」。
- * 「出せない」と「大きすぎて丸めた」は別の字にする
+ * 「出せない」と「大きすぎて丸めた」は別の字にする。positiveOnly なら、どちらかが 0 以下でも「―」（マイナスどうしの比は良し悪しが読めない）
  */
-export function formatRatio(main: number | null, compare: number | null, decimals = 1, cap = RATIO_CAP): string {
+export function formatRatio(main: number | null, compare: number | null, decimals = 1, cap = RATIO_CAP, positiveOnly = false): string {
     if (main === null || compare === null) return "";
-    if (compare === 0 || main * compare < 0) return NOT_AVAILABLE;
+    if (compare === 0 || main * compare < 0 || (positiveOnly && (main <= 0 || compare <= 0))) return NOT_AVAILABLE;
     const ratio = main / compare;
     if (ratio > cap) return `≧${plain(capPercent(cap), 0, true)}%`;
     return `${plain(ratio * 100, decimals, true)}%`;
@@ -208,7 +211,9 @@ export function formatRate(main: number | null, compare: number | null, sign: Si
     const limit = capPercent(cap);
     if (rate > cap) return `≧${formatSigned(limit, 1, "0", style, "%")}`;
     if (rate < -cap) return `≦${formatSigned(-limit, 1, "0", style, "%")}`;
-    return formatSigned(rate > 0 && roundHalfAway(rate * 100, decimals) === 0 ? 0 : rate * 100, 1, String(decimals), style, "%");
+    const plusZero = rate > 0 && roundHalfAway(rate * 100, decimals) === 0;
+    if (plusZero && sign.negativeZero) return formatSigned(rate * 100, 1, String(decimals), { ...style, zero: ZERO_STYLES.zero }, "%");
+    return formatSigned(plusZero ? 0 : rate * 100, 1, String(decimals), style, "%");
 }
 
 /** ツールチップの比・率・比率の行に足す桁（表は小数 1 桁、ツールチップは 3 桁） */

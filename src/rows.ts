@@ -54,6 +54,10 @@ export interface RowDef {
     formula: Expr | null;
     /** 式が引く行のコード */
     refs: string[];
+    /** 割り算の行で、分母が 0 以下の期間は空にする（計算行の「0 以下のとき」。既定は割る） */
+    positiveDenominator?: boolean;
+    /** 割り算の行で、分子が 0 以下の期間も空にする（計算行の「分子か分母が 0 以下なら空」） */
+    positiveNumerator?: boolean;
     /** 子（表示の並び順）。囲みの帯はここから引く */
     children: string[];
     /** 小計・段階の行で足す行 */
@@ -145,6 +149,10 @@ export interface CalcRowSpec {
     denominator: string | null;
     /** 比率の書式。空なら 0.0% */
     format: string | null;
+    /** 比率の分母が 0 以下の期間は空にする（既定は割る。両方マイナスでプラスの率が出る） */
+    positiveDenominator?: boolean;
+    /** 比率の分子が 0 以下の期間も空にする（Excel の帳票の IF(OR(分子<=0, 分母<=0), --, ...)） */
+    positiveNumerator?: boolean;
     /** 比率の良し悪し（小計は足す範囲の最初の区分の向き） */
     good: GoodDirection;
 }
@@ -648,8 +656,10 @@ export function buildRows(accounts: Map<string, AccountRecord>, options: Partial
 
     /** 比率の行。分子・分母は行のキー（区分は「§sec:区分」、ほかは行のコード）。行を組んだあとで結ぶ */
     const pendingRatios: Array<{ row: RowDef; numerator: string; denominator: string }> = [];
-    const emitRatio = (name: string, numerator: string, denominator: string, format: RowFormat, good: GoodDirection, codeBase: string): RowDef => {
+    const emitRatio = (name: string, numerator: string, denominator: string, format: RowFormat, good: GoodDirection, codeBase: string, positiveDenominator: boolean, positiveNumerator = false): RowDef => {
         const row = add({ code: uniqueCode(codeBase), name, type: "calc", sign: 1, good, aggregation: "calc", format });
+        if (positiveDenominator) row.positiveDenominator = true;
+        if (positiveNumerator) row.positiveNumerator = true;
         display.push({ def: row, depth: 0 });
         pendingRatios.push({ row, numerator, denominator });
         return row;
@@ -678,7 +688,7 @@ export function buildRows(accounts: Map<string, AccountRecord>, options: Partial
                 warn(`計算行「${spec.name}」の分子か分母が空。出さなかった`);
                 return null;
             }
-            return emitRatio(spec.name, spec.numerator, spec.denominator, ratioFormat(spec.format, spec.name), spec.good, CALC_KEY + spec.slot);
+            return emitRatio(spec.name, spec.numerator, spec.denominator, ratioFormat(spec.format, spec.name), spec.good, CALC_KEY + spec.slot, spec.positiveDenominator === true, spec.positiveNumerator === true);
         }
         // 小計：どこからの区分から、置く場所の区分まで（表の並び。どこからの既定は表の最初、置く場所は表の最後も選べる）
         const anchor = anchors.get(spec);

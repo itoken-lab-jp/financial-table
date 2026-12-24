@@ -142,9 +142,14 @@ export function fiscalYearStart(m: MonthIndex, cal: FiscalCalendar): MonthIndex 
     return m - offset;
 }
 
+/** 年度の番号（年度の数え方の選択で、始まりの年か終わりの年） */
+export function fiscalYearNumber(start: MonthIndex, cal: FiscalCalendar): number {
+    return cal.yearLabel === "end" ? yearOf(start + 11) : yearOf(start);
+}
+
 /** 年度の見出し。start の年で 2025年度、end の年で FY2026（期首が 1 月なら同じ年） */
 export function fiscalYearName(start: MonthIndex, cal: FiscalCalendar): string {
-    const year = cal.yearLabel === "end" ? yearOf(start + 11) : yearOf(start);
+    const year = fiscalYearNumber(start, cal);
     // 言葉のカードで年度の形を書いていれば、{年} に開始年か終了年（年度の表記の選択）を入れる
     if (cal.words?.year) return fillYear(cal.words.year, year);
     return cal.yearLabel === "end" ? `FY${year}` : `${year}年度`;

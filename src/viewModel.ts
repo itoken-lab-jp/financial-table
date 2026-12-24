@@ -10,8 +10,10 @@ import { AccountNode, HierarchyCell, LayoutPlan, accountTree, accountPlan, compa
 import { HierarchyDefaults, hierarchyOptions, readHierarchyOverrides } from "./hierarchySettings";
 import { NO_ORG_LABEL, ROOT_FOLD } from "./orgs";
 import { hiddenRowsIn, readSegmentRows } from "./segmentRows";
-import { DEFAULT_WORDS, Words, wordsOf } from "./words";
+import { DEFAULT_WORDS, Words, fillYear, wordsOf } from "./words";
+import { maxOf } from "./shared/minMax";
 import { ValueParts, valueParts } from "./valueParts";
+import { BAR_COLUMNS, BAR_PLACES, BAR_ROWS, BAR_SCALES, BarKind, BarPlace, BarScale, BarSource, DataBar, placeBars, unitOf } from "./dataBars";
 
 import { resolveUnit } from "./shared/units";
 import { SCROLL_STARTS } from "./shared/scrollStart";
@@ -60,6 +62,7 @@ import {
     PeriodOptions,
     YearLabel,
     fiscalYearName,
+    fiscalYearNumber,
     fiscalYearStart,
     monthOf,
     periodChoices,
@@ -88,6 +91,7 @@ import { EMPTY_VISUAL_STATE, VisualState, shownSlots, slotsOf } from "./visualSt
 import { DEFAULT_THEME, Theme } from "./theme";
 import {
     CALC_PROPS,
+    CALC_NON_POSITIVE,
     CALC_ROW_SLOTS,
     ROW_NUMBER_PROPS,
     ROW_NUMBER_SLOTS,
@@ -156,6 +160,8 @@ export interface Cell {
     /** 差の列の 2 段目（比・率） */
     sub?: string;
     tone: Tone;
+    /** データ バー（dataBars.ts。表示しないセルには無い） */
+    bar?: DataBar;
     /** ツールチップ：その期間の主・比較・差・比の正確な値（表は表示単位で丸める） */
     tooltip?: TooltipItem[];
 }
@@ -519,6 +525,8 @@ export function calcSpecs(saved: CalcSaved[]): CalcRowSpec[] {
                       denominator: s.denominator || null,
                       format: s.format.trim() || null,
                       good: s.good === "down" ? -1 : s.good === "neutral" ? 0 : 1,
+                      ...(s.kind === "ratio" && (s.nonPositive === CALC_NON_POSITIVE.blank || s.nonPositive === CALC_NON_POSITIVE.both) ? { positiveDenominator: true } : {}),
+                      ...(s.kind === "ratio" && s.nonPositive === CALC_NON_POSITIVE.both ? { positiveNumerator: true } : {}),
                   },
               ]
             : []
@@ -550,6 +558,8 @@ export function transform(
     const input = resolveQuarterInput(given ?? readInput(dataView), { startMonth: fiscalStartMonth, yearLabel });
     const style = styleOf(settings, theme);
     const ratioCap = ratioCapOf(settings);
+    const ratioPositive = settings.numbers.ratioPositive.value === true;
+    const nonPositiveText = settings.numbers.nonPositiveText.value ?? "";
     const unitByName = style.unitPlace === UNIT_PLACES.name;
     // 単位を数字のあとに置く（1,234百万円）。表の上には出さない
     const unitInCell = style.unitPlace === UNIT_PLACES.cell;
@@ -784,7 +794,10 @@ export function transform(
     // 比較の個々のイベントは、組織 × 月にそのイベントが無ければ、同じ系列で比較順が下のイベントへ落とす（上のイベントへは落とさない）
     const refOf = (value: string): EventRef =>
         value === PRIOR_YEAR ? { events: mainRef.events, shift: -12 } : { events: value === LATEST ? latest : fallbackOf(value, eventModel), shift: 0 };
-    const label = (value: string) => (value === LATEST ? words.latest : value === PRIOR_YEAR ? words.priorYear : value);
+    // 前年同期の名前は、年度の書き方と同じ {年}・{年2} に比べる相手の年度（表の年度の 1 つ前。年度をまたげば新しいほうの 1 つ前）を入れる
+    const shownStart = table && table.starts.length ? maxOf(table.starts) : null;
+    const priorYearWord = shownStart === null ? words.priorYear : fillYear(words.priorYear, fiscalYearNumber(shownStart - 12, calendar));
+    const label = (value: string) => (value === LATEST ? words.latest : value === PRIOR_YEAR ? priorYearWord : value);
     // 選択肢の名前：ビジュアルが組むもの（最新見込み・前年同期）は、データのシナリオと見分けられるようにかっこで囲む。列の見出しは囲まない
     const choiceLabel = (value: string) => (value === LATEST || value === PRIOR_YEAR ? `（${label(value)}）` : value);
     const partnerOf = (value: string): Partner => ({ compare: value, ref: refOf(value), label: label(value) });
@@ -854,6 +867,9 @@ export function transform(
     const swap = settings.comparison.diffSwap.value;
     const valueFirst = settings.comparison.valueFirst.value;
     const toneMode = dropdownValue(settings.comparison.toneMode, TONE_MODES.both);
+    const barColumns = dropdownValue(settings.comparison.barColumns, BAR_COLUMNS.none);
+    /** データ バーを表示しうるセル（表をすべて組んでから、まとめて長さを決める） */
+    const barSources: Array<BarSource & { cell: Cell }> = [];
     const subtotalsBelow = dropdownValue(settings.rows.accountTotal, "bottom") !== "top";
 
     // 表示単位：金額の行の、年度の通期の値（主と比較）の最大で、表全体で 1 つに決める。
@@ -1226,6 +1242,18 @@ export function transform(
             // ツールチップは名前だけ（値は円まで出すので、単位の添えは付けない）
             const shownName = unitByName || unitInCell ? named.name : suffix ? named.name + suffix : named.name;
             const cells: Cell[] = [];
+            const rowBar = rowOverride.get(row.def.code)?.bar;
+            const barUnit = unitOf(def.format, rowCurrency);
+            /** セルのバーのもと。値が無い・数字を出さないセルには付けない */
+            const withBar = (cell: Cell, kind: BarKind, value: number | null, period: PeriodKind, column: BarKind = kind): Cell => {
+                if (value === null || rowBar === BAR_ROWS.off || cell.text === "" || cell.text === NOT_AVAILABLE || cell.text === nonPositiveText) return cell;
+                bars.set(cell, { kind, column, value, period, unit: barUnit, segment: prefix, row: def.code, forced: rowBar === BAR_ROWS.on });
+                return cell;
+            };
+            const bars = new Map<Cell, Omit<BarSource, "apply">>();
+            const mainBar = barColumns === BAR_COLUMNS.main || barColumns === BAR_COLUMNS.value || barColumns === BAR_COLUMNS.all;
+            const compareBar = barColumns === BAR_COLUMNS.value || barColumns === BAR_COLUMNS.all;
+            const diffBar = barColumns === BAR_COLUMNS.diff || barColumns === BAR_COLUMNS.all;
             for (const period of periodColumns) {
                 if (blankRow) {
                     columns.filter((c) => c.periodKey === period.key).forEach(() => cells.push({ text: "", tone: null }));
@@ -1275,7 +1303,7 @@ export function transform(
                     );
                     // 比率の行の比・率は意味が無い（差のポイントだけ）
                     if (def.format.kind === "percent") return;
-                    if (ratio) partners.push({ displayName: `${name}${words.ratio}`, value: formatRatio(result.main, result.compare, 1 + EXACT_EXTRA_DECIMALS, ratioCap) });
+                    if (ratio) partners.push({ displayName: `${name}${words.ratio}`, value: formatRatio(result.main, result.compare, 1 + EXACT_EXTRA_DECIMALS, ratioCap, ratioPositive) });
                     if (rate) partners.push({ displayName: `${name}${words.rate}`, value: formatRate(result.main, result.compare, rowSign, 1 + EXACT_EXTRA_DECIMALS, ratioCap) });
                 });
                 const values: TooltipItem[] = [{ displayName: mainName, value: formatExact(mainValue, exact, rowCurrency, rowSign) }, ...partners].filter(
@@ -1292,22 +1320,34 @@ export function transform(
                               ...values,
                           ];
                 const withTooltip = (cell: Cell): Cell => (tooltip ? { ...cell, tooltip } : cell);
-                const inPeriod: Cell[] = [withTooltip({ text: formatRowValue(mainValue, def.format, rowUnit, rowSign, ratioCap), tone: null })];
+                // 割り算の「0 以下なら空」で出さなかったセルには、決めた字を出す（空欄だと値が無いのか出さないのか読めない）
+                const mainText = mainValue === null && nonPositiveText && calc.suppressed(def.code, mainRef, period.months) ? nonPositiveText : formatRowValue(mainValue, def.format, rowUnit, rowSign, ratioCap);
+                const mainCell = withTooltip({ text: mainText, tone: null });
+                const inPeriod: Cell[] = [mainBar ? withBar(mainCell, "value", mainValue, period.kind) : mainCell];
                 specs.forEach((spec, i) => {
                     const result = results[i];
+                    const hidden = nonPositiveText ? calc.suppressedCompare(def.code, mainRef, spec.partner.ref, period.months, result) : { main: false, compare: false };
                     if (spec.view === COMPARE_VIEWS.value) {
-                        inPeriod.push(withTooltip({ text: formatRowValue(result.compare, def.format, rowUnit, rowSign, ratioCap), tone: null }));
+                        const cell = withTooltip({ text: hidden.compare ? nonPositiveText : formatRowValue(result.compare, def.format, rowUnit, rowSign, ratioCap), tone: null });
+                        inPeriod.push(compareBar ? withBar(cell, "value", result.compare, period.kind) : cell);
                         return;
                     }
-                    // 色は表に出る差の符号で決める（丸めて 0 は塗らない、▲0 は悪い向きなら塗る）。比・率だけの列も差の向きで塗る
+                    if (hidden.main || hidden.compare) {
+                        inPeriod.push(withTooltip({ text: nonPositiveText, tone: null }));
+                        return;
+                    }
+                    // 色は表に出る差の符号で決める（ちょうど 0 は塗らない、丸めた ▲0・+0 は向きで塗る）。比・率だけの列も差の向きで塗る
                     const tone = toneOf(diffSign(result.diff, def.format, rowUnit, rowSign), def.good, toneMode);
-                    inPeriod.push(
-                        withTooltip(
-                            diffCell(result.main, result.compare, tone, def.format.kind === "percent", spec.view, swap, rowSign, ratioCap, () =>
-                                formatDiff(result.diff, def.format, rowUnit, rowSign, ratioCap)
-                            )
+                    const cell = withTooltip(
+                        diffCell(result.main, result.compare, tone, def.format.kind === "percent", spec.view, swap, rowSign, ratioCap, ratioPositive, () =>
+                            formatDiff(result.diff, def.format, rowUnit, rowSign, ratioCap)
                         )
                     );
+                    // 比・率だけの列は 100% からの増減、ほかは差（比率の行はどの見せ方でも差のポイント。diffCell と同じ）
+                    const ratioColumn = spec.view === COMPARE_VIEWS.ratio || spec.view === COMPARE_VIEWS.rate;
+                    const ratioOnly = def.format.kind !== "percent" && ratioColumn;
+                    const change = !ratioOnly ? result.diff : result.diff === null || !result.compare ? null : result.diff / Math.abs(result.compare);
+                    inPeriod.push(diffBar ? withBar(cell, ratioOnly ? "ratio" : "diff", change, period.kind, ratioColumn ? "ratio" : "diff") : cell);
                 });
                 cells.push(...arrangePeriod(inPeriod, specs, valueFirst));
             }
@@ -1322,7 +1362,7 @@ export function transform(
                 ...(def.continued ? { continued: true } : {}),
                 depth,
                 bands: bandsIn[index],
-                cells: cells.map(cell => ({ ...cell, parts: valueParts(cell.text, [def.format.suffix, `%${def.format.suffix}`, `pt${def.format.suffix}`, "%", "pt"]),
+                cells: cells.map(cell => withSource(bars.get(cell), { ...cell, parts: valueParts(cell.text, [def.format.suffix, `%${def.format.suffix}`, `pt${def.format.suffix}`, "%", "pt"]),
                     ...(cell.sub !== undefined ? { subParts: valueParts(cell.sub, ["%", "pt"]) } : {}) })),
                 ...(foldable(row) ? { open: !closedSet.has(def.code), fold: foldKey(prefix, def.code), ...(subtotalsBelow ? { toggleAbove: true } : {}) } : {}),
                 ...(codesOf(def.code)
@@ -1333,6 +1373,12 @@ export function transform(
                 ...((bold) => (bold === "on" ? { bold: true } : bold === "off" ? { bold: false } : boldRows.has(def.code) ? { bold: true } : {}))(ownRow(def) ? rowOverride.get(def.code)?.bold : undefined),
             };
         });
+    };
+
+    /** 出来上がったセルに、バーのもとをつなぐ（長さは表をすべて組んでから決めて、このセルに書く） */
+    const withSource = (source: Omit<BarSource, "apply"> | undefined, cell: Cell): Cell => {
+        if (source) barSources.push({ ...source, cell, apply: (bar) => (cell.bar = bar) });
+        return cell;
     };
 
     // 組織のブロック：開いた組織は子のブロックと計のブロック、閉じた組織は計の表（子を隠す）。ブロックの値はその組織より下のファクトで
@@ -1348,6 +1394,16 @@ export function transform(
             ? new Set(withQuarterKeys(periodColumns.flatMap(p => usedCompares.includes(PRIOR_YEAR) ? [...p.months, ...p.months.map(m => m - 12)] : p.months)))
             : null;
         const shownRefs = [mainRef, ...usedCompares.map(refOf)];
+        // 表に出す月に値（0 を数えるなら 0 以外）のある行。facts を絞ったものと、その行のシナリオの数字の両方で見る
+        const valuedIn = (facts: Fact[], ownCalc: Calculator, skipZero: boolean) => {
+            const months = shownMonths!;
+            const inShown = new Set(facts.filter(f => months.has(f.month) && (!skipZero || f.value !== 0 || f.last !== 0)).map(f => f.code));
+            return (code: string) => inShown.has(code) && ownCalc.hasValue(code, shownRefs, months, skipZero);
+        };
+        const allFacts = [...input.facts, ...input.indicatorFacts];
+        // 全体（根）で値のある行。「値の無い行を隠す」を切っていれば、セグメントにデータが無くても、全体にある行は空のセルで出す
+        // （どの事業も同じ行で並べたい。0 だけの行を隠すが入っていても、データの無い行は 0 だけの行ではない。中継 24、2026-12-14 ユーザー）
+        const rootValued = shownMonths && hideZero && !settings.rows.hideBlankRows.value ? valuedIn(allFacts, calc, true) : null;
         const block = (node?: OrgNode): LayoutPlan => {
             const prefix = node ? node.path ?? "\u0000" : "";
             const ownCalc = !node || node === tree?.root ? calc : new Calculator(model, debitFacts.filter(f => containsOrg(node, f.org)));
@@ -1356,12 +1412,14 @@ export function transform(
             // 「行」カードの「値の無い行を隠す」：表に出す月にファクトの無い行を外す（区分・中分類・その他・うちはセグメントの空の行と同じ扱い）
             // 「0 だけの行を隠す」：0 の値は無い値とみなす（科目も指標も）
             if (shownMonths) {
-                const counted = (f: Fact) => shownMonths.has(f.month) && (!node || containsOrg(node, f.org)) && (!hideZero || f.value !== 0 || f.last !== 0);
-                const inShown = new Set([...input.facts, ...input.indicatorFacts].filter(counted).map(f => f.code));
                 // 表に出したシナリオ（基準と、使っている比較）の、月ごとに採ったイベントの数字だけを数える。月だけで見ると、表に出していない
                 // シナリオ（期初予算など）にだけ値のある行が残った（2026-10-08）
-                const valued = (code: string) => ownCalc.hasValue(code, shownRefs, shownMonths, hideZero);
-                for (const code of emptyAccountRows(model.display, model.attached, code => inShown.has(code) && valued(code), model.rows, true)) empty.add(code);
+                const own = node ? allFacts.filter(f => containsOrg(node, f.org)) : allFacts;
+                const valued = valuedIn(own, ownCalc, hideZero);
+                // セグメントのブロックで、データ（0 も）が 1 つも無い行は、全体に値があれば残す（rootValued は「値の無い行を隠す」が切のときだけ）
+                const anyData = rootValued && node && node !== tree?.root ? valuedIn(own, ownCalc, false) : null;
+                const has = anyData ? (code: string) => valued(code) || (!anyData(code) && rootValued!(code)) : valued;
+                for (const code of emptyAccountRows(model.display, model.attached, has, model.rows, true)) empty.add(code);
             }
             // 書式ペインの「セグメントごとに隠す行」：このブロックで隠す行と、その下の行（見た目だけ。値の計算は変えない）
             const hidden = node ? hiddenRowsIn(segmentRowsSaved, node.path ?? ROOT_FOLD, (c) => rowChildren.get(c) ?? [], (c) => model.rows.get(c)?.type === "breakdown") : new Set<string>();
@@ -1408,6 +1466,9 @@ export function transform(
         layout = tree ? compactOrgBoxes(orgPlan(tree.root, 0)) : block();
         rows.push(...planRows(layout));
     }
+    // 長さの基準は、画面に出ている行だけで決める（閉じた中の行の大きい値に合わせると、出ている合計の行のバーが短くなった）
+    const visibleCells = new Set(rows.flatMap((row) => row.cells));
+    placeBars(barSources.filter((source) => visibleCells.has(source.cell)), dropdownValue(settings.comparison.barScale, BAR_SCALES.table) as BarScale);
 
     // 最新見込みなどで、同じ四半期の月がほかのシナリオを採ったので足さなかった四半期の値
     for (const ref of [mainRef, ...usedCompares.map(refOf)]) calc.resolution(ref);
@@ -1479,6 +1540,8 @@ export interface TableStyle {
     sizes: typeof DEFAULT_TEXT_SIZES;
     good: string;
     bad: string;
+    /** データ バー：数字との配置と、値のバーの色 */
+    bars: { place: BarPlace; color: string };
     /** 段ごとの囲みの色（外側から）。深い段は最後の色 */
     bandColors: string[];
     headBackground: string;
@@ -1494,6 +1557,8 @@ export interface TableStyle {
     periodLines: boolean;
     /** 集計の列（四半期・半期・通期・累計・合計）の前の区切りを二重線にするか */
     aggregateDouble: boolean;
+    /** 最後の計算行の上を二重線にするか（切ると 1 本の線。visual.less の .ft-total-single） */
+    totalDouble: boolean;
     /** 「単位：百万円」を置く所 */
     unitPlace: UnitPlace;
     /** 年度（表の題）を左上の角に置くか（既定は表の上） */
@@ -1555,6 +1620,7 @@ function styleOf(settings: VisualFormattingSettingsModel, themeColors: Theme): T
             compareHead: size(comparison.compareHeadSize.value, DEFAULT_TEXT_SIZES.compareHead),
             main: size(comparison.mainSize.value, DEFAULT_TEXT_SIZES.main),
             compare: size(comparison.compareSize.value, DEFAULT_TEXT_SIZES.compare),
+            twoTop: size(comparison.twoTopSize.value, DEFAULT_TEXT_SIZES.twoTop),
             sub: size(comparison.subSize.value, DEFAULT_TEXT_SIZES.sub),
         },
         good: comparison.good.value?.value ?? DEFAULT_GOOD_COLOR,
@@ -1581,6 +1647,7 @@ function styleOf(settings: VisualFormattingSettingsModel, themeColors: Theme): T
         },
         periodLines: periods.periodLines.value,
         aggregateDouble: periods.aggregateDouble.value,
+        totalDouble: settings.rows.totalDouble.value,
         unitPlace: unitPlaceOf(dropdownValue(settings.table.unitPlace, UNIT_PLACES.right)),
         titleInCorner: dropdownValue(settings.table.titlePlace, TITLE_PLACES.top) === TITLE_PLACES.corner,
         bandFill: settings.rows.bandFill.value,
@@ -1599,6 +1666,7 @@ function styleOf(settings: VisualFormattingSettingsModel, themeColors: Theme): T
             return [key, value === "on" || value === "off" ? value : "auto"];
         })) as Record<BoldKey, BoldMode>,
         columnPadding: columnPaddingOf(dropdownValue(settings.table.columnPadding, "normal")),
+        bars: { place: dropdownValue(settings.comparison.barPlace, BAR_PLACES.behind) as BarPlace, color: settings.comparison.barColor.value.value },
         breakdown: { brackets: settings.rows.breakdownBrackets.value, muted: settings.rows.breakdownMuted.value, tag: settings.rows.breakdownTag.value },
         segmentFill: settings.segments.segmentFill.value,
         segmentColors: settings.segments.segmentColors(),
@@ -1914,6 +1982,7 @@ function diffCell(
     swap: boolean,
     sign: SignOptions,
     cap: number,
+    ratioPositive: boolean,
     formatDiffValue: () => string
 ): Cell {
     const diffText = formatDiffValue();
@@ -1921,9 +1990,9 @@ function diffCell(
     if (percentRow || view === COMPARE_VIEWS.diff) return { text: diffText, tone };
     // 比・率だけの列で比・率が出せない（「―」）なら、差の向きの色は付けない（色の意味が「良い・悪い」なので）
     const only = (text: string): Cell => ({ text, tone: text === NOT_AVAILABLE ? null : tone });
-    if (view === COMPARE_VIEWS.ratio) return only(formatRatio(main, compare, 1, cap));
+    if (view === COMPARE_VIEWS.ratio) return only(formatRatio(main, compare, 1, cap, ratioPositive));
     if (view === COMPARE_VIEWS.rate) return only(formatRate(main, compare, sign, 1, cap));
-    const second = view === COMPARE_VIEWS.diffRate ? formatRate(main, compare, sign, 1, cap) : formatRatio(main, compare, 1, cap);
+    const second = view === COMPARE_VIEWS.diffRate ? formatRate(main, compare, sign, 1, cap) : formatRatio(main, compare, 1, cap, ratioPositive);
     if (!second) return { text: diffText, tone };
     return swap ? { text: second, sub: diffText, tone } : { text: diffText, sub: second, tone };
 }

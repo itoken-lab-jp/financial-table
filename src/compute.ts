@@ -215,13 +215,18 @@ export class Calculator {
                 if (!row.formula) return null;
                 // フローの分子・分母が 2 つ以上なら、組織ごとに、どれにも値のある月だけで集計する
                 const flows = this.flowRefs(row);
-                const common = flows.length >= 2 ? this.commonByOrg(flows, ref, months) : undefined;
+                // 決まりを外して数えるとき（loose）は月をそろえない（分母にデータの無い期間も、分子があれば「出せない」と分かるように）
+                const common = flows.length >= 2 && !this.loose ? this.commonByOrg(flows, ref, months) : undefined;
                 if (common && common.size === 0) return null;
                 stack.add(code);
-                const value = evaluateFormula(row.formula, (name) => {
-                    const target = this.refCode(row, name);
-                    return target ? this.aggregate(target, ref, months, stack, common) : null;
-                });
+                const value = evaluateFormula(
+                    row.formula,
+                    (name) => {
+                        const target = this.refCode(row, name);
+                        return target ? this.aggregate(target, ref, months, stack, common) : null;
+                    },
+                    this.loose ? { markNoDivisor: true } : { positiveDivisor: row.positiveDenominator, positiveDividend: row.positiveNumerator }
+                );
                 stack.delete(code);
                 return noNegativeZero(value);
             }
@@ -236,6 +241,33 @@ export class Calculator {
                 return total === null ? null : signed(total, row.sign);
             }
         }
+    }
+
+    /** 割り算の「0 以下なら空」を外し、分母が 0・空の割り算を印（NaN）にして数える（その決まりと分母の無さで出さなかったセルを見分ける） */
+    private loose = false;
+    private unrestricted<T>(fn: () => T): T {
+        this.loose = true;
+        try {
+            return fn();
+        } finally {
+            this.loose = false;
+        }
+    }
+    private restricted(code: string): boolean {
+        const row = this.row(code);
+        return row?.type === "calc" && !!(row.positiveDenominator || row.positiveNumerator);
+    }
+
+    /** 計算行の値が、割り算の「0 以下なら空」の決まりか、分母が 0・空で空になったか（分子はある）。分子も無ければ false（データが無い） */
+    suppressed(code: string, ref: EventRef, months: MonthIndex[]): boolean {
+        return this.restricted(code) && this.aggregate(code, ref, months) === null && this.unrestricted(() => this.aggregate(code, ref, months)) !== null;
+    }
+
+    /** compare の主・比較のそれぞれが、割り算の「0 以下なら空」の決まりで空になったか */
+    suppressedCompare(code: string, main: EventRef, compare: EventRef, months: MonthIndex[], result: Comparison): { main: boolean; compare: boolean } {
+        if (!this.restricted(code) || (result.main !== null && result.compare !== null)) return { main: false, compare: false };
+        const loose = this.unrestricted(() => this.compare(code, main, compare, months));
+        return { main: result.main === null && loose.main !== null, compare: result.compare === null && loose.compare !== null };
     }
 
     /** 主と比較。組織 × まとまりごとに両側のある月だけで集計してから足し、引く */
@@ -315,7 +347,7 @@ export class Calculator {
                 if (!row.formula) return null;
                 // フローの分子・分母が 2 つ以上なら、どれにも比べる月（主と比較の両方）のある月だけで集計する
                 const flows = this.flowRefs(row);
-                const aligned = flows.length >= 2 ? this.alignBasis(flows, main, compare, months) : months;
+                const aligned = flows.length >= 2 && !this.loose ? this.alignBasis(flows, main, compare, months) : months;
                 if (aligned.size === 0) return null;
                 stack.add(code);
                 const bases = new Map(row.refs.map((r) => [r, this.basis(r, main, compare, aligned, stack)]));
@@ -323,10 +355,14 @@ export class Calculator {
                 if (Array.from(bases.values()).every((b) => b === null)) return null;
                 const side = (pick: "main" | "compare") =>
                     noNegativeZero(
-                        evaluateFormula(row.formula!, (name) => {
-                            const target = this.refCode(row, name);
-                            return target ? (bases.get(target)?.[pick] ?? null) : null;
-                        })
+                        evaluateFormula(
+                            row.formula!,
+                            (name) => {
+                                const target = this.refCode(row, name);
+                                return target ? (bases.get(target)?.[pick] ?? null) : null;
+                            },
+                            this.loose ? { markNoDivisor: true } : { positiveDivisor: row.positiveDenominator, positiveDividend: row.positiveNumerator }
+                        )
                     );
                 return { main: side("main"), compare: side("compare") };
             }

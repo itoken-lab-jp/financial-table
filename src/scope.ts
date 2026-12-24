@@ -1,4 +1,5 @@
 import powerbi from "powerbi-visuals-api";
+import { INDICATOR_KEY, indicatorOfLevel } from "./data";
 
 /**
  * 書式ペインの「適用先」（「数値」「行」「セグメント」のカードの一番上）。一覧には最初から全部の対象（段・行・セグメント）を並べ、選ぶと
@@ -36,6 +37,20 @@ export interface ScopeChoice {
 export const USED_MARK = "（変更あり）";
 
 /**
+ * 表から消えた対象の、一覧での名前。保存値の頭の印（段・セグメントの `account:node:` など、指標の `§ind:`、レベルの `§level:`、ほかの
+ * `§…:`）を外す。指標はメジャーの queryName（`テーブル.メジャー`）からメジャーの名前を出し、表にあるときと同じ「指標：」を付ける
+ */
+export function staleName(target: string): string {
+    if (target.startsWith(INDICATOR_KEY)) {
+        const query = indicatorOfLevel(target).slice(INDICATOR_KEY.length);
+        return `指標：${query.replace(/^[^.()]+\./, "")}`;
+    }
+    const level = /^§level:(\d+)$/.exec(target);
+    if (level) return `レベル ${Number(level[1]) + 1} の行すべて`;
+    return target.replace(/^(account|org):(node|level):/, "").replace(/^§[a-z]+:/, "");
+}
+
+/**
  * 適用先の一覧と、選んだ対象の枠を決める。選択肢に無い保存値の枠（表から消えた行）は、何か変えていれば「（表に無い）」で一覧の最後に残す
  * （選んで「表全体と同じ」に戻せば消せる）
  */
@@ -55,7 +70,7 @@ export function resolveScope(
     const items: powerbi.IEnumMember[] = [
         { value: SCOPE_ALL, displayName: allName },
         ...choices.map((c) => (usedTargets.has(String(c.value)) ? { ...c, displayName: `${c.displayName}${USED_MARK}` } : c)),
-        ...stale.map((t) => ({ value: t, displayName: `${t.replace(/^(account|org):(node|level):/, "")}（表に無い）` })),
+        ...stale.map((t) => ({ value: t, displayName: `${staleName(t)}（表に無い）` })),
     ];
     const value = items.some((i) => i.value === saved) ? saved : SCOPE_ALL;
     if (value === SCOPE_ALL) return { items, value, slot: null, reserve: null };

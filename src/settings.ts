@@ -34,6 +34,7 @@ import type { Theme } from "./theme";
 import { MeasureSetting, ORDER_NONE } from "./events";
 import { CALC_KEY, CalcChoices, OTHERS_KEY, SECTION_KEY, parseSectionChoice } from "./rows";
 import { INDICATOR_LEVELS } from "./data";
+import { BAR_COLUMNS, BAR_PLACES, BAR_ROWS, BAR_SCALES } from "./dataBars";
 
 export { UNIT_TYPES, UNIT_NOTATIONS, PRECISIONS };
 
@@ -70,7 +71,8 @@ export const DEFAULT_LINE_COLORS = {
  * 要素ごとの文字サイズの既定（pt）。主の数字は大きく、比較と 2 段目は小さく
  */
 // 2026-10-08 ユーザーが旧 managementFigures に似せて Desktop で決めた大きさ（主の数字は大きく、名前・見出しは小さく）
-export const DEFAULT_TEXT_SIZES = { org: 9, name: 9, period: 10, column: 9, compareHead: 8, main: 15, compare: 9, sub: 9 };
+// twoTop は 2 段の上の段。保存が無ければ compare（1 段の数字）の値に従う（2.1.18.4。VisualFormattingSettingsModel.applyMoved）
+export const DEFAULT_TEXT_SIZES = { org: 9, name: 9, period: 10, column: 9, compareHead: 8, main: 15, compare: 9, twoTop: 9, sub: 9 };
 /** 比・率の上限の既定（%） */
 export const DEFAULT_RATIO_CAP = 999;
 export const UNIT_PLACES = { right: "right", corner: "corner", name: "name", cell: "cell" } as const;
@@ -208,6 +210,26 @@ const LATEST_HEADER_ITEMS: powerbi.IEnumMember[] = [
     { value: LATEST_HEADERS.custom, displayName: "指定したシナリオだけ" },
 ];
 
+/** データ バー（dataBars.ts） */
+export const DEFAULT_BAR_COLOR = "#A6A6A6";
+export const BAR_COLUMN_ITEMS: Array<{ value: string; displayName: string }> = [
+    { value: BAR_COLUMNS.none, displayName: "なし" },
+    { value: BAR_COLUMNS.main, displayName: "基準" },
+    { value: BAR_COLUMNS.value, displayName: "基準と比較の値" },
+    { value: BAR_COLUMNS.diff, displayName: "差・比・率" },
+    { value: BAR_COLUMNS.all, displayName: "すべての列" },
+];
+export const BAR_PLACE_ITEMS: Array<{ value: string; displayName: string }> = [
+    { value: BAR_PLACES.behind, displayName: "数字の後ろ" },
+    { value: BAR_PLACES.beside, displayName: "数字の左" },
+    { value: BAR_PLACES.only, displayName: "バーのみ" },
+];
+export const BAR_SCALE_ITEMS: Array<{ value: string; displayName: string }> = [
+    { value: BAR_SCALES.table, displayName: "表全体" },
+    { value: BAR_SCALES.segment, displayName: "セグメントごと" },
+    { value: BAR_SCALES.row, displayName: "行ごと" },
+];
+
 export class ComparisonCardSettings extends formattingSettings.CompositeCard {
     name = "comparison";
     displayName = "シナリオの列";
@@ -282,6 +304,31 @@ export class ComparisonCardSettings extends formattingSettings.CompositeCard {
     good = new formattingSettings.ColorPicker({ name: "good", displayName: "良い差の色", description: "良し悪しで良い差の数字の色", value: { value: DEFAULT_GOOD_COLOR } });
     bad = new formattingSettings.ColorPicker({ name: "bad", displayName: "悪い差の色", description: "良し悪しで悪い差の数字の色", value: { value: DEFAULT_BAD_COLOR } });
 
+    barColumns = new formattingSettings.ItemDropdown({
+        name: "barColumns",
+        displayName: "表示する列",
+        description:
+            "値の大きさをバーで表示する列。差の列は差、比・率だけの列は 100% からの増減（±100% で端まで）をバーにする。差のバーの色は「差の色」と行の良し悪しに従う。金額と人数のように単位が混ざる表では、金額の行に表示する（ほかの行は「数値」の適用先で行を選んで表示できる）",
+        items: BAR_COLUMN_ITEMS,
+        value: BAR_COLUMN_ITEMS[0],
+    });
+    barPlace = new formattingSettings.ItemDropdown({
+        name: "barPlace",
+        displayName: "数字との配置",
+        description: "数字の後ろは、列の幅を変えずに薄い色で重ねる。数字の左は、バーの分だけ列の幅が広がる。バーのみは数字を表示しない（値はツールヒントで確認できる）",
+        items: BAR_PLACE_ITEMS,
+        value: BAR_PLACE_ITEMS[0],
+    });
+    barScale = new formattingSettings.ItemDropdown({
+        name: "barScale",
+        displayName: "長さの基準",
+        description:
+            "どの範囲で一番大きい値に合わせるか。表全体は行どうし、セグメントごとは各セグメントの中の行どうし、行ごとは同じ行の期間やシナリオどうしを比べるとき。どれも、値と差、月と通期は別の基準にする",
+        items: BAR_SCALE_ITEMS,
+        value: BAR_SCALE_ITEMS[0],
+    });
+    barColor = new formattingSettings.ColorPicker({ name: "barColor", displayName: "値のバーの色", description: "基準・比較の値のバーと、良し悪しの色を付けない差のバーの色", value: { value: DEFAULT_BAR_COLOR } });
+
     // 主の列と比較の列の見出しは別々に変える。columnSize は主の列の見出し
     columnSize = new formattingSettings.NumUpDown({
         name: "columnSize",
@@ -312,11 +359,18 @@ export class ComparisonCardSettings extends formattingSettings.CompositeCard {
     mainSize = new formattingSettings.NumUpDown({ name: "mainSize", displayName: "基準列の数字の文字サイズ", description: "基準の列（実績・最新値など）の数字", value: DEFAULT_TEXT_SIZES.main });
     compareSize = new formattingSettings.NumUpDown({
         name: "compareSize",
-        displayName: "比較列の数字の文字サイズ",
-        description: "比較の列（比較の値・差・比・率）。2 段なら上の段",
+        displayName: "比較列の数字の文字サイズ（1 段）",
+        description: "比較の列を 1 段（比較の値・差・比・率）で出すときの数字。2 段（差・比、差・率）の数字は下の 2 つの欄",
         value: DEFAULT_TEXT_SIZES.compare,
     });
-    subSize = new formattingSettings.NumUpDown({ name: "subSize", displayName: "2 段目の数字の文字サイズ", description: "2 段の見せ方の 2 段目の数字", value: DEFAULT_TEXT_SIZES.sub });
+    // 2 段の上の段を 1 段の数字と分ける（2026-12-02 ユーザー。2.1.18.4）。保存が無ければ 1 段の値に従う（applyMoved）
+    twoTopSize = new formattingSettings.NumUpDown({
+        name: "twoTopSize",
+        displayName: "2 段の上の段の数字の文字サイズ",
+        description: "差・比、差・率の 2 段の上の段の数字。変えるまでは 1 段の数字と同じ大きさ",
+        value: DEFAULT_TEXT_SIZES.twoTop,
+    });
+    subSize = new formattingSettings.NumUpDown({ name: "subSize", displayName: "2 段の下の段の数字の文字サイズ", description: "差・比、差・率の 2 段の下の段の数字", value: DEFAULT_TEXT_SIZES.sub });
 
     general = new formattingSettings.Group({ name: "comparisonMain", displayName: "基準", slices: [this.main, this.latestHeader, this.confirmedScenario, this.confirmedLabel, this.forecastLabel, this.relabelMonths] });
     /** 比較の列の並び（比較の列そのものは見る人が選ぶ） */
@@ -324,13 +378,14 @@ export class ComparisonCardSettings extends formattingSettings.CompositeCard {
     /** 2 段の見せ方の上下（比較の列は見る人が選ぶ） */
     twoRows = new formattingSettings.Group({ name: "comparisonTwoRows", displayName: "2 段の表示", slices: [this.diffSwap] });
     tones = new formattingSettings.Group({ name: "comparisonTones", displayName: "差の色", slices: [this.toneMode, this.good, this.bad] });
+    bars = new formattingSettings.Group({ name: "comparisonBars", displayName: "データ バー", slices: [this.barColumns, this.barPlace, this.barScale, this.barColor] });
     texts = new formattingSettings.Group({
         name: "comparisonText",
         displayName: "文字",
-        slices: [this.columnSize, this.columnBold, this.compareHeadSize, this.compareHeadBold, this.mainSize, this.compareSize, this.subSize],
+        slices: [this.columnSize, this.columnBold, this.compareHeadSize, this.compareHeadBold, this.mainSize, this.compareSize, this.twoTopSize, this.subSize],
     });
 
-    groups = [this.general, this.order, this.twoRows, this.tones, this.texts];
+    groups = [this.general, this.order, this.twoRows, this.tones, this.bars, this.texts];
 
     /** 主の選択肢を流し込む。main は viewModel が保存値とデータから決めたもの */
     applyEvents(mainItems: powerbi.IEnumMember[], main: string): void {
@@ -574,6 +629,13 @@ export class RowsCardSettings extends formattingSettings.CompositeCard {
 
     rowLine = new formattingSettings.ColorPicker({ name: "rowLine", displayName: "行間の線の色", description: "行と行のあいだの横線と、囲みの横の辺", value: { value: DEFAULT_LINE_COLORS.row } });
     subtotalLine = new formattingSettings.ColorPicker({ name: "subtotalLine", displayName: "小計の線の色", description: "小計の行の上の線", value: { value: DEFAULT_LINE_COLORS.subtotal } });
+    /** 最後の計算行の上を二重線にするか（2026-12-15 ユーザー「合計の二重線にしない設定がほしい」）。切ると同じ色の 1px の線 1 本 */
+    totalDouble = new formattingSettings.ToggleSwitch({
+        name: "totalDouble",
+        displayName: "計算行の二重線",
+        description: "最後の計算行（当期純利益・資産合計など）の上の線を二重線にする。切ると、同じ色の 1 本の線にする",
+        value: true,
+    });
     totalLine = new formattingSettings.ColorPicker({
         name: "totalLine",
         displayName: "計算行の二重線の色",
@@ -590,7 +652,7 @@ export class RowsCardSettings extends formattingSettings.CompositeCard {
     hideZeroRows = new formattingSettings.ToggleSwitch({
         name: "hideZeroRows",
         displayName: "0 だけの行を隠す",
-        description: "表に出している列（基準・比較のすべての期間）の月の値がどれも 0 か空の行を出さない（科目と指標の行）。空の行も隠すので、入れると「値の無い行を隠す」は要らない",
+        description: "表に出している列（基準・比較のすべての期間）の月の値がどれも 0 か空の行を出さない（科目と指標の行）。セグメントのブロックでは、データの無い行でも全体に値があれば空のセルで残す（どの事業も同じ行で並ぶ）。それも隠すなら「値の無い行を隠す」も入れる",
         value: false,
     });
     /** 小計を内訳の端に残す（subtotalPin.ts。2026-10-25 ユーザー「販売費小計行を下にスティッキー出来たらいいんだけどね」「小計を上囲みの時は上に sticky しないと」） */
@@ -686,7 +748,7 @@ export class RowsCardSettings extends formattingSettings.CompositeCard {
     look = new formattingSettings.Group({
         name: "rowsLook",
         displayName: "行見出しと線",
-        slices: [this.rowHeader, this.rowHeaderBold, this.nameSize, this.rowLine, this.subtotalLine, this.totalLine],
+        slices: [this.rowHeader, this.rowHeaderBold, this.nameSize, this.rowLine, this.subtotalLine, this.totalDouble, this.totalLine],
     });
 
     groups = [this.scopeGroup, this.layout, this.order, this.bold, this.box, this.breakdown, this.look];
@@ -863,13 +925,20 @@ export const CALC_TABLE_END = "__end__";
 export const CALC_AFTER_RANGE = "__range__";
 /** 表に無い保存値の表示名：書式ペインの小計は「計算行 N」、区分・指標は名前か queryName（キーの頭を外す）、科目はコード */
 const missingLabel = (value: string) => (value.startsWith(CALC_KEY) ? `計算行 ${value.slice(CALC_KEY.length)}` : value.replace(/^§[a-z]+:/, ""));
-export const CALC_PROPS = ["kind", "name", "from", "after", "place", "numerator", "denominator", "format", "good"] as const;
+export const CALC_PROPS = ["kind", "name", "from", "after", "place", "numerator", "denominator", "nonPositive", "format", "good"] as const;
 export type CalcProp = (typeof CALC_PROPS)[number];
 /** 書式ペインの計算行の保存値（生の文字。空は ""） */
 export type CalcSaved = Record<CalcProp, string>;
 /** 計算行 i（1 から）の設定の名前。1 つの object（calcRows）に kind1・name1… と並べる */
 export const calcProp = (prop: CalcProp, slot: number): string => `${prop}${slot}`;
-export const EMPTY_CALC: CalcSaved = { kind: "", name: "", from: "", after: "", place: "", numerator: "", denominator: "", format: "", good: "" };
+export const EMPTY_CALC: CalcSaved = { kind: "", name: "", from: "", after: "", place: "", numerator: "", denominator: "", nonPositive: "", format: "", good: "" };
+/** 割り算の分母が 0 以下の期間の扱い（既定は割る） */
+export const CALC_NON_POSITIVE = { divide: "divide", blank: "blank", both: "both" } as const;
+const CALC_NON_POSITIVE_ITEMS: powerbi.IEnumMember[] = [
+    { value: CALC_NON_POSITIVE.divide, displayName: "計算する" },
+    { value: CALC_NON_POSITIVE.blank, displayName: "分母が 0 以下なら空" },
+    { value: CALC_NON_POSITIVE.both, displayName: "分子か分母が 0 以下なら空" },
+];
 
 /** 計算行の 1 本（書式ペインのコンテナーの項目。公式のサンプルどおり SimpleCard を継ぐ。name は capabilities のカード名でなく識別子） */
 class CalcRowItem extends SimpleCard {
@@ -880,6 +949,7 @@ class CalcRowItem extends SimpleCard {
     place: formattingSettings.ItemDropdown;
     numerator: formattingSettings.ItemDropdown;
     denominator: formattingSettings.ItemDropdown;
+    nonPositive: formattingSettings.ItemDropdown;
     format: formattingSettings.TextInput;
     good: formattingSettings.ItemDropdown;
 
@@ -940,6 +1010,14 @@ class CalcRowItem extends SimpleCard {
             items: [NO_ITEM],
             value: NO_ITEM,
         });
+        this.nonPositive = new formattingSettings.ItemDropdown({
+            name: calcProp("nonPositive", slot),
+            displayName: "0 以下のとき",
+            description:
+                "分母（または分子）の合計が 0 以下の期間の率（利益率で売上がマイナスの月など。分子と分母が両方マイナスでもプラスの率を出さない）。空にしたセルに出す字は「数値」の「0 以下で空にした率の字」（既定は空欄）。率が空の期間は、比較の差（pt）も出さない。分母が 0 ならどれでも空",
+            items: CALC_NON_POSITIVE_ITEMS,
+            value: CALC_NON_POSITIVE_ITEMS[0],
+        });
         this.format = new formattingSettings.TextInput({
             name: calcProp("format", slot),
             displayName: "書式",
@@ -954,7 +1032,7 @@ class CalcRowItem extends SimpleCard {
             items: CALC_GOOD_ITEMS,
             value: CALC_GOOD_ITEMS[0],
         });
-        this.slices = [this.kind, this.rowName, this.from, this.after, this.place, this.numerator, this.denominator, this.format, this.good];
+        this.slices = [this.kind, this.rowName, this.from, this.after, this.place, this.numerator, this.denominator, this.nonPositive, this.format, this.good];
     }
 }
 
@@ -1048,6 +1126,8 @@ export class CalcRowsCardSettings extends formattingSettings.CompositeCard {
             item.place.visible = used;
             item.numerator.visible = ratio;
             item.denominator.visible = ratio;
+            item.nonPositive.visible = ratio;
+            item.nonPositive.value = itemOf(CALC_NON_POSITIVE_ITEMS, s.nonPositive === CALC_NON_POSITIVE.blank || s.nonPositive === CALC_NON_POSITIVE.both ? s.nonPositive : CALC_NON_POSITIVE.divide);
             // 書式・良し悪しは行別の書式に移した（2.1.7.15）。古い保存値があるときだけ、消せるように出す
             item.format.visible = ratio && s.format.trim() !== "";
             item.good.visible = ratio && s.good !== "" && s.good !== "up";
@@ -1213,7 +1293,7 @@ const SCOPE_ALL_ITEM: powerbi.IEnumMember = { value: SCOPE_ALL, displayName: ALL
 /** 行別の数値書式の枠の数（決め打ち。計算行・イベントの金額の持ち方と同じ形） */
 export const ROW_NUMBER_SLOTS = 8;
 /** 行別の数値書式の枠で上書きする設定（名前は「数値」カードと同じ。書式は指標の書式と同じ書き方） */
-export const ROW_NUMBER_PROPS = ["target", "unitType", "precision", "negativeStyle", "zeroStyle", "diffZeroStyle", "negativeZero", "negativeValue", "positiveValue", "good", "format", "currency", "caption", "bold"] as const;
+export const ROW_NUMBER_PROPS = ["target", "unitType", "precision", "negativeStyle", "zeroStyle", "diffZeroStyle", "negativeZero", "negativeValue", "positiveValue", "good", "format", "currency", "caption", "bold", "bar"] as const;
 export type RowNumberProp = (typeof ROW_NUMBER_PROPS)[number];
 /** 枠 i（1 から）の設定の名前。1 つの object（rowNumbers）に target1・unitType1… と並べる */
 export const rowNumberProp = (prop: RowNumberProp, slot: number): string => `${prop}${slot}`;
@@ -1232,6 +1312,8 @@ const ROW_VALUE_SHOW_ITEMS: powerbi.IEnumMember[] = [TABLE_ITEM, ...VALUE_SHOW_I
 const ROW_GOOD_ITEMS: powerbi.IEnumMember[] = [{ value: ROW_NUMBER_TABLE, displayName: "行の向きのまま" }, ...CALC_GOOD_ITEMS];
 /** 行の太字。計算行・後ろに置いた指標の行だけに効く（科目の木の行は「行」カードの太字） */
 const ROW_BOLD_ITEMS: powerbi.IEnumMember[] = [TABLE_ITEM, { value: "on", displayName: "太字" }, { value: "off", displayName: "太字にしない" }];
+/** 行のデータ バー。上書きしない行は、表の中心の単位の行なら表示する（dataBars.ts） */
+const ROW_BAR_ITEMS: powerbi.IEnumMember[] = [TABLE_ITEM, { value: BAR_ROWS.on, displayName: "表示" }, { value: BAR_ROWS.off, displayName: "非表示" }];
 const ROW_NEGATIVE_ZERO_ITEMS: powerbi.IEnumMember[] = [
     TABLE_ITEM,
     { value: "on", displayName: "残す（▲0）" },
@@ -1251,6 +1333,7 @@ export function rowNumberAllowed(prop: RowNumberProp): string[] | null {
         positiveValue: ROW_VALUE_SHOW_ITEMS,
         good: ROW_GOOD_ITEMS,
         bold: ROW_BOLD_ITEMS,
+        bar: ROW_BAR_ITEMS,
     };
     const list = items[prop];
     return list ? list.map((i) => String(i.value)).filter((v) => v !== ROW_NUMBER_TABLE) : null;
@@ -1269,6 +1352,7 @@ class RowNumberItem extends SimpleCard {
     positiveValue: formattingSettings.ItemDropdown;
     good: formattingSettings.ItemDropdown;
     bold: formattingSettings.ItemDropdown;
+    bar: formattingSettings.ItemDropdown;
     format: formattingSettings.TextInput;
     currency: formattingSettings.TextInput;
     caption: formattingSettings.TextInput;
@@ -1292,6 +1376,7 @@ class RowNumberItem extends SimpleCard {
         this.positiveValue = dropdown("positiveValue", "プラスの値の表示", ROW_VALUE_SHOW_ITEMS, "基準・比較の値がプラスのとき、出さないか「―」にする");
         this.good = dropdown("good", "良し悪し", ROW_GOOD_ITEMS, "差の色の向き。既定は行の向き（収益は増えると良い、費用は減ると良い、残高は色を付けない）。下の行も同じ向きになる");
         this.bold = dropdown("bold", "太字", ROW_BOLD_ITEMS, "計算行・指標の行の行見出しと数字を太字にするか。「行」カードの太字より強い。ほかの行は「行」カードの太字で決める");
+        this.bar = dropdown("bar", "データ バー", ROW_BAR_ITEMS, "「シナリオの列」のデータ バーを、この行に表示するか。非表示にした行は長さの基準にも入れない（大きい合計の行を外すと、ほかの行のバーが長くなる）。金額と単位の違う行（人数・率など）は、表示を選ぶと同じ単位の行の中で長さを決める");
         this.format = new formattingSettings.TextInput({
             name: rowNumberProp("format", slot),
             displayName: "書式",
@@ -1313,7 +1398,7 @@ class RowNumberItem extends SimpleCard {
             value: "",
             placeholder: "台数：台",
         });
-        this.slices = [this.target, this.unitType, this.precision, this.format, this.currency, this.caption, this.negativeStyle, this.zeroStyle, this.diffZeroStyle, this.negativeZero, this.negativeValue, this.positiveValue, this.good, this.bold];
+        this.slices = [this.target, this.unitType, this.precision, this.format, this.currency, this.caption, this.negativeStyle, this.zeroStyle, this.diffZeroStyle, this.negativeZero, this.negativeValue, this.positiveValue, this.good, this.bold, this.bar];
     }
 }
 
@@ -1359,6 +1444,7 @@ export class RowNumbersCardSettings extends formattingSettings.CompositeCard {
             set(item.positiveValue, slot?.positiveValue);
             set(item.good, slot?.good);
             set(item.bold, slot?.bold);
+            set(item.bar, slot?.bar);
             item.format.value = slot?.format ?? "";
             item.currency.value = slot?.currency ?? "";
         });
@@ -1437,7 +1523,7 @@ export class NumbersCardSettings extends formattingSettings.CompositeCard {
     negativeZero = new formattingSettings.ToggleSwitch({
         name: "negativeZero",
         displayName: "丸めた 0 の符号",
-        description: "▲0 のように、丸めると 0 になるマイナスにも符号を付ける",
+        description: "▲0・+0 のように、丸めると 0 になるマイナスと差のプラスにも符号を付ける（±0 は本当に差が無いときだけ）。切ると 0 の書き方にそろえる",
         value: true,
     });
 
@@ -1465,6 +1551,22 @@ export class NumbersCardSettings extends formattingSettings.CompositeCard {
     });
 
     // options は付けない（素の numeric に付けると書式ペインが空になった記録がある）。範囲は viewModel でクランプする
+    ratioPositive = new formattingSettings.ToggleSwitch({
+        name: "ratioPositive",
+        displayName: "0 以下の比を出さない",
+        description: "比較の比の列で、基準か比較のどちらかが 0 以下なら「―」にする（マイナスどうしの比は良くなったのか悪くなったのか読めない）。オフなら符号がそろっていれば割る",
+        value: false,
+    });
+
+    /** 計算行の割り算で「0 以下なら空」にしたセルに出す字（中継 28、2026-12-15 ユーザー選択「記号の欄を 1 つ足す」） */
+    nonPositiveText = new formattingSettings.TextInput({
+        name: "nonPositiveText",
+        displayName: "0 以下で空にした率の字",
+        description: "計算行の割り算で「0 以下なら空」にしたセルと、その計算行で分母が 0 か空で割れないセル（分子はある）に出す字（「―」「--」など）。その率を使う比較の値・差のセルにも出す。データが無いセルは空のまま。空なら空欄",
+        value: "",
+        placeholder: "空欄",
+    });
+
     ratioCap = new formattingSettings.NumUpDown({
         name: "ratioCap",
         displayName: "比・率の上限（%）",
@@ -1497,7 +1599,7 @@ export class NumbersCardSettings extends formattingSettings.CompositeCard {
     digitsGroup = new formattingSettings.Group({
         name: "numbersDigits",
         displayName: "桁と記号",
-        slices: [this.precision, this.negativeStyle, this.zeroStyle, this.diffZeroStyle, this.negativeZero, this.ratioCap],
+        slices: [this.precision, this.negativeStyle, this.zeroStyle, this.diffZeroStyle, this.negativeZero, this.ratioPositive, this.nonPositiveText, this.ratioCap],
     });
     hideGroup = new formattingSettings.Group({ name: "numbersHide", displayName: "値を隠す", slices: [this.negativeValue, this.positiveValue] });
     signGroup = new formattingSettings.Group({ name: "numbersSign", displayName: "データの符号", slices: [this.amountSign] });
@@ -1519,7 +1621,10 @@ export class NumbersCardSettings extends formattingSettings.CompositeCard {
         this.scope.value = itemOf(choice.items, choice.value);
         this.scopeSlotNumber = choice.slot;
         this.scopeFull = choice.value !== SCOPE_ALL && choice.slot === null;
-        this.scopeOwnRow = targets.some((t) => t.value === choice.value && t.own === true);
+        // 表から消えた対象は、太字を変えていれば太字も出す（出さないと戻せず、枠が「（表に無い）」のまま消せない）
+        const stale = choice.value !== SCOPE_ALL && !targets.some((t) => t.value === choice.value);
+        const staleBold = choice.slot !== null ? (saved[choice.slot - 1]?.bold ?? "") : "";
+        this.scopeOwnRow = targets.some((t) => t.value === choice.value && t.own === true) || (stale && staleBold !== "" && staleBold !== ROW_NUMBER_TABLE);
         return choice;
     }
 
@@ -1682,7 +1787,7 @@ export class WordsCardSettings extends SimpleCard {
     priorYear = new formattingSettings.TextInput({
         name: "priorYear",
         displayName: "前年同期",
-        description: "前の年の同じ月と比べる比較の名前。データのシナリオではなく、同じシナリオの 12 か月前の値をビジュアルが取る",
+        description: "前の年の同じ月と比べる比較の名前。データのシナリオではなく、同じシナリオの 12 か月前の値をビジュアルが取る。「年度の書き方」と同じく {年}・{年2} に比べる相手の年度（表の年度の 1 つ前）が入る（FY{年2}）",
         value: "",
         placeholder: "前年同期",
     });
@@ -1753,6 +1858,7 @@ export class VisualFormattingSettingsModel extends Model {
         const { comparison, rows, segments, periods, table } = this;
         set(comparison.name, comparison.good, theme.good);
         set(comparison.name, comparison.bad, theme.bad);
+        set(comparison.name, comparison.barColor, theme.bar);
         set(table.name, table.headBackground, theme.headBackground);
         set(rows.name, rows.rowLine, theme.lines.row);
         set(rows.name, rows.subtotalLine, theme.lines.subtotal);
@@ -1769,6 +1875,7 @@ export class VisualFormattingSettingsModel extends Model {
 
     /**
      * 置き場所を移した項目（2.1.7.8）。新しい置き場所に保存値が無く、前の置き場所に保存値があれば、それを使う（今のレポートの設定を残す）。
+     * 1 つの欄から分けた欄（2 段の上の段の文字サイズ。2.1.18.4）も、保存が無ければ分ける前の欄の値を使う。
      * 前の置き場所の項目は書式ペインに出さないが、保存値を読むために capabilities.json に残す。populateFormattingSettingsModel のあとに呼ぶ
      */
     applyMoved(objects: powerbi.DataViewObjects | undefined): void {
@@ -1785,6 +1892,8 @@ export class VisualFormattingSettingsModel extends Model {
             if (slice instanceof formattingSettings.ToggleSwitch) slice.value = old === true;
             else slice.value = itemOf(slice.items, String(old));
         }
+        // 2 段の上の段（2.1.18.4 で 1 段の数字から分けた）は、保存が無ければ 1 段の数字の大きさに従う（今のレポートの見た目を変えない）
+        if (objects?.[this.comparison.name]?.[this.comparison.twoTopSize.name] === undefined) this.comparison.twoTopSize.value = this.comparison.compareSize.value;
     }
 
     /** 「行」「セグメント」の適用先。枠（hierarchyOverrides）は行とセグメントで分け合う。セグメントを選んだら隠す行の枠（segmentRows）も決める */
@@ -1844,6 +1953,9 @@ export class VisualFormattingSettingsModel extends Model {
         const tone = String(this.comparison.toneMode.value.value);
         this.comparison.good.visible = tone === TONE_MODES.both;
         this.comparison.bad.visible = tone !== TONE_MODES.none;
+        const bars = String(this.comparison.barColumns.value.value) !== BAR_COLUMNS.none;
+        for (const slice of [this.comparison.barPlace, this.comparison.barScale, this.comparison.barColor]) slice.visible = bars;
+        for (const item of this.rowNumbers.items) item.bar.visible = bars;
         this.periods.aggregateDouble.visible = this.periods.periodLines.value;
         this.periods.periodLine.visible = this.periods.periodLines.value;
         for (const color of [this.rows.bandColor, this.rows.bandColor2, this.rows.bandColor3, this.rows.bandColor4]) color.visible = this.rows.bandFill.value;
@@ -1963,6 +2075,7 @@ export function arrangeCards(model: powerbi.visuals.FormattingModel, settings: V
                       displayName: settings.numbers.scopeOwnRow ? "良し悪しと太字" : "良し悪し",
                       slices: pick("rowNumbers", numberSlot, settings.numbers.scopeOwnRow ? ["good", "bold"] : ["good"]),
                   },
+                  { uid: "numbersBar-group", displayName: "データ バー", slices: pick("rowNumbers", numberSlot, ["bar"]) },
               ],
         rowNumbers?.revertToDefaultDescriptors ?? [],
         { on: settings.numbers.scopeFull, message: `行ごとの設定は ${ROW_NUMBER_SLOTS} つまで。どれかを「すべての行と同じ」に戻すと空きます` },
@@ -2007,7 +2120,7 @@ export function arrangeCards(model: powerbi.visuals.FormattingModel, settings: V
                           ...groupsOf(calc).filter((g) => g.uid === "calcScope-group"),
                           { uid: "calcDefine-group", displayName: "種類と名前", slices: pick("calcRows", calcSlot, ["kind", "name"]) },
                           { uid: "calcPlace-group", displayName: "位置", slices: pick("calcRows", calcSlot, ["from", "after", "place"]) },
-                          { uid: "calcRatio-group", displayName: "分子と分母", slices: pick("calcRows", calcSlot, ["numerator", "denominator"]) },
+                          { uid: "calcRatio-group", displayName: "分子と分母", slices: pick("calcRows", calcSlot, ["numerator", "denominator", "nonPositive"]) },
                       ]),
             ]),
             // 既定に戻すも、出しているカードで戻す

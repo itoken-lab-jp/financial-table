@@ -10,7 +10,7 @@
 import powerbi from "powerbi-visuals-api";
 
 import { blend, readableKeepingHue } from "./shared/color";
-import { DEFAULT_BAD_COLOR, DEFAULT_BAND_COLORS, DEFAULT_GOOD_COLOR, DEFAULT_HEAD_BACKGROUND, DEFAULT_LINE_COLORS, DEFAULT_SEGMENT_COLORS } from "./settings";
+import { DEFAULT_BAD_COLOR, DEFAULT_BAR_COLOR, DEFAULT_BAND_COLORS, DEFAULT_GOOD_COLOR, DEFAULT_HEAD_BACKGROUND, DEFAULT_LINE_COLORS, DEFAULT_SEGMENT_COLORS } from "./settings";
 
 import ISandboxExtendedColorPalette = powerbi.extensibility.ISandboxExtendedColorPalette;
 
@@ -23,6 +23,8 @@ export interface Theme {
     headBackground: string;
     good: string;
     bad: string;
+    /** 値のデータ バー */
+    bar: string;
     lines: typeof DEFAULT_LINE_COLORS;
     bandColors: string[];
     segmentColors: string[];
@@ -42,6 +44,7 @@ export const DEFAULT_THEME: Theme = {
     headBackground: DEFAULT_HEAD_BACKGROUND,
     good: readableKeepingHue(DEFAULT_GOOD_COLOR, "#FFFFFF", SENTIMENT_CONTRAST, "#252423"),
     bad: readableKeepingHue(DEFAULT_BAD_COLOR, "#FFFFFF", SENTIMENT_CONTRAST, "#252423"),
+    bar: DEFAULT_BAR_COLOR,
     lines: DEFAULT_LINE_COLORS,
     bandColors: DEFAULT_BAND_COLORS,
     segmentColors: DEFAULT_SEGMENT_COLORS,
@@ -53,6 +56,8 @@ export const DEFAULT_THEME: Theme = {
  */
 const HEAD_STEP = 0.045;
 const NEUTRAL_STEP = 0.25;
+/** 値のデータ バーの濃さ（地から字へ寄せる量。地 #FFFFFF・字 #252423 なら #A6A6A5） */
+const BAR_STEP = 0.41;
 
 /**
  * 囲み・セグメントの塗りの段ごとの濃さ（外ほど濃い）。見出しの地から濃い端へ寄せる量。
@@ -81,6 +86,7 @@ export function themeOf(palette: ISandboxExtendedColorPalette | undefined): Them
         headBackground: light,
         good: readableKeepingHue(valid(palette.positive, DEFAULT_GOOD_COLOR), background, SENTIMENT_CONTRAST, text),
         bad: readableKeepingHue(valid(palette.negative, DEFAULT_BAD_COLOR), background, SENTIMENT_CONTRAST, text),
+        bar: blend(background, text, BAR_STEP),
         // 線の既定（2026-10-08 ユーザーが Desktop で決めた色をテーマの言葉で）：行の中の線はテーマの背景を 10% 暗く
         // （書式ペインのテーマの色の「白、10% 暗く」）、セグメントの箱・期間の区切り・外枠はテーマの文字の色。見出しの下の線は文字の色のまま
         lines: {
